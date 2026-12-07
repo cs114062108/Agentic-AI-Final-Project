@@ -58,6 +58,7 @@ class ChatSession:
         self.__instructions = instructions
         
         # User name & id
+        self.__user_id = user_id
         self.__user_name = user_name
         
         # Tool Schemas

@@ -216,7 +216,7 @@ class AIService:
         
         for user_id, chat_session in self.__chat_sessions.items():
             self.__session_histories[user_id] = chat_session.histories
-        dat["histories"] = self.__session_historiess
+        dat["histories"] = self.__session_histories
         
         json_path = RESULTS_DIR / "histories.json"
         with json_path.open("w", encoding="utf-8") as file:

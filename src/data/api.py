@@ -13,7 +13,7 @@ load_dotenv()
 TOKEN = os.getenv("DISCORD_TOKEN")
 
 # LLM
-LLM_MODEL = os.getenv("LLM_MODEL")
+LLM_MODEL = os.getenv("LLM_MODEL_DOTENV")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL")
 
 # Google Sheets creds json, spreadsheet names

@@ -4,6 +4,8 @@ import discord
 from discord.ext import commands
 
 import os
+import sys
+import traceback
 from typing import override
 import asyncio
 
@@ -287,6 +289,22 @@ class BotEngine(commands.Bot):
         # Ensure commands (e.g., !hello) are still executed correctly.
         if in_guild:
             await self.process_commands(message)
+    
+    @override
+    async def on_error(self, event_method: str, *args, **kwargs):
+        """Catch unhandled exceptions in all general events (on_message, on_ready, etc.)"""
+        exc_type, exc_value, exc_tb = sys.exc_info()
+        tb_str = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        
+        error_msg = f"⚠️ [Event Error] An uncaught error occurred in the event `{event_method}`:\n{tb_str}"
+        Logger.warning(error_msg)
+        
+        # Prevent infinite loops caused by errors within `report_to_owner` itself; 
+        # truncate excessively long tracebacks and notify the developer via private message.
+        try:
+            await self.report_to_owner(error_msg[:1900])
+        except Exception:
+            pass
     
     # Pefix command error
     @override
