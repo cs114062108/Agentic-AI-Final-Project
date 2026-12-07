@@ -93,7 +93,6 @@ class AICog(commands.Cog):
         async with message.channel.typing():
             response_text = await AgentService.chat_engage(user_id=user.name, prompt=prompt, user_name=user.display_name)
             response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
-            print(response_text)
             await message.reply(response_text)
     
     # -- Get chat history --
@@ -131,6 +130,7 @@ class AICog(commands.Cog):
         if export_format == "JSON":
             #chat_history = GeminiAI.export_chat_history(target_user)
             chat_history = history_manager.get_chat_histories(target_user)
+            if chat_history: chat_history = chat_history[1:]
             chat_history_text = json.dumps(chat_history, indent=2, ensure_ascii=False)
             file_name = f"chat_history_{target_user.display_name}.json"
         else:

@@ -383,8 +383,8 @@ class HistoryManager():
     def creat_history_rows(self):
         self.history_rows = []
         self.text_rows = []
-        self.fn_call_rows = []
-        self.fn_response_rows = []
+        self.tool_call_rows = []
+        self.tool_response_rows = []
         
         for index, text in enumerate(self.texts):
             self.text_rows.append({"index": index, "text": text})

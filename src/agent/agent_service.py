@@ -38,14 +38,14 @@ class AIService:
         
         # Instructions & Course Catalog
         instructions = load_instructions()
-        instructions += "\n\n"
+        #instructions += "\n\n"
         
         self.__instructions = instructions
         
         # Histories
         self.__session_histories = {}
         self.local_save = True
-        self.local_laod = False
+        self.local_load = False
         if self.local_load:
             self.load_all_histories_local()
         
@@ -106,7 +106,7 @@ class AIService:
         if user_id not in self.__chat_sessions:
             # Get previous chat histories from history manager
             prev_histories = history_manager.session_histories.get(user_id, [])
-            if self.local_laod:
+            if self.local_load:
                 prev_histories = self.__session_histories.get(user_id, [])
             
             if prev_histories:
@@ -131,11 +131,11 @@ class AIService:
         chat_session = self.get_chat_session(user_id, user_name)
         respond = chat_session.send_chat_sync(prompt, user_name)
         if respond is not None:
-            if self.local_save:
-                self.save_all_histories_local()
-                
             # Pass to history manager
             self.pass_user_chat_histories(user_id)
+            
+            if self.local_save:
+                self.save_all_histories_local()
             
             return respond
         else:
@@ -145,11 +145,11 @@ class AIService:
         chat_session = self.get_chat_session(user_id, user_name)
         respond = await chat_session.send_chat(prompt, user_name)
         if respond is not None:
-            if self.local_save:
-                self.save_all_histories_local()
-                
             # Pass to history manager
             self.pass_user_chat_histories(user_id)
+            
+            if self.local_save:
+                self.save_all_histories_local()
             
             return respond
         else:
@@ -169,11 +169,11 @@ class AIService:
             else:
                 Logger.info(f"Chat session for user '{user_id}' is empty")
             
-            if self.local_save:
-                self.save_all_histories_local()
-            
             # Pass to history manager
             self.pass_user_chat_histories(user_id)
+            
+            if self.local_save:
+                self.save_all_histories_local()
                 
             return cleared
         
@@ -198,7 +198,7 @@ class AIService:
         """Export histories of a chat session, and update session_histories"""
         if user_id in self.__chat_sessions:
             histories = self.__chat_sessions[user_id].histories
-            self.__session_histories = histories
+            self.__session_histories[user_id] = histories
             return histories.copy()
         
         if user_id in self.__session_histories:

@@ -79,7 +79,7 @@ class ChatSession:
             # Update instructions
             if self.__histories[0]["role"] == "system":
                 if self.__instructions and self.__instructions != self.__histories[0]["content"]:
-                    self.__instructions[0]["content"] = self.__instructions
+                    self.__histories[0]["content"] = self.__instructions
     
     @staticmethod
     async def run_blocking(func, *args, **kwargs):
