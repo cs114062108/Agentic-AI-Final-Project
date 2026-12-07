@@ -91,8 +91,11 @@ class AICog(commands.Cog):
             return
         
         async with message.channel.typing():
+            print("AAAAAAAAAAAAA")
             response_text = await AgentService.chat_engage(user_id=user.name, prompt=message.content, user_name=user.display_name)
+            print("BBBBBBBBBBBBB")
             response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
+            print(response_text)
             await message.reply(response_text)
     
     # -- Get chat history --
