@@ -32,6 +32,46 @@ class AICog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         
+        # -- Start Background Tasks --
+        self.save_chat_histories_task.start()
+    
+    # --- Background tasks ---
+    def cog_unload(self):
+        # Stop the tasks if the Cog is unloaded to prevent memory leaks
+        self.save_chat_histories_task.cancel()
+    
+    @tasks.loop(minutes=1.0)
+    async def save_chat_histories_task(self):
+        # Check if histories are updated
+        if not history_manager.updated:
+            return
+
+        Logger.info("Chat Histories updated, auto saving to spread:")
+        
+        saved = False
+        succeed = False
+        try:
+            saved = await history_manager.save_histories_to_spread()
+            succeed = True
+        except Exception as error:
+            Logger.warning(f"Error saving chat histories to spread: {error}")
+            Logger.warning(f"{error.__class__.__name__}: {error}")
+        
+        if succeed:
+            if saved:
+                Logger.info("Histories succeeded saved to spread!")
+            else:
+                Logger.info("Already up to date, nothing to be saved!")
+        else:
+            Logger.info("Failed to save histories to spread!")
+    
+    @save_chat_histories_task.before_loop
+    async def before_save_chat_histories_task(self):
+        # Very important: Wait until the bot is logged in before starting
+        Logger.info("Chat histories saving task waiting for ready!")
+        await self.bot.wait_until_ready()
+        Logger.info("Ready for chat histories saving task!")
+    
     # --- Events ---
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):

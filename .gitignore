@@ -246,3 +246,6 @@ saves/
 
 # Google Service Account Credential
 creds.json
+
+# Histories
+results/histories.json
