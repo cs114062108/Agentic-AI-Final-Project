@@ -75,6 +75,11 @@ class ChatSession:
         if not self.__histories:
             Logger.info(f"Initializing chat session history for user '{user_name}'")
             self.__histories.extend(self.__init_histories)
+        else:
+            # Update instructions
+            if self.__histories[0]["role"] == "system":
+                if self.__instructions and self.__instructions != self.__histories[0]["content"]:
+                    self.__instructions[0]["content"] = self.__instructions
     
     @staticmethod
     async def run_blocking(func, *args, **kwargs):
@@ -103,7 +108,7 @@ class ChatSession:
     def set_model_name(self, model_name: ChatModel | str):
         self.__model_name = model_name
     
-    def set_user_name(self, user_name: str | None = None):
+    def set_user_name(self, user_name: str | None = None) -> bool:
         modified = False
         if user_name:
             modified = user_name != self.__user_name

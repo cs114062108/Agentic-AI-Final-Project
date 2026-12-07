@@ -97,7 +97,7 @@ class AICog(commands.Cog):
             await message.reply(response_text)
     
     # -- Get chat history --
-    @helper.family_member_only
+    #@helper.family_member_only
     @app_commands.command(name="get_chat_history", description="Get chat history with Gemini AI as a file or text")
     @app_commands.describe(user="Target user to view history for", 
                            export_format="Choose export format: Readable Markdown text or JSON data")
@@ -161,6 +161,41 @@ class AICog(commands.Cog):
                 file_buffer = io.BytesIO(chat_history_text.encode('utf-8'))
                 discord_file = discord.File(fp=file_buffer, filename=file_name)
                 await interaction.followup.send(output_text, file=discord_file)
+    
+    # -- Save chat histories to spread --
+    @helper.family_member_only
+    @app_commands.command(name="save_chat_histories", description="Save all the chat histories to spread")
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @helper.maybe_guilds
+    async def save_chat_histories(self, interaction: discord.Interaction):
+        in_guild = interaction.guild is not None
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction) or True
+        ephemeral = in_guild and (not is_agent_channel)
+        await interaction.response.defer(ephemeral=ephemeral)
+        
+        # Check owner or family member
+        is_owner = await self.bot.is_owner(interaction.user)
+        is_member = family_manager.check_member(interaction.user)
+        if not (is_owner or is_member):
+            await interaction.followup.send("No, you are not a family member or my owner!")
+            return
+        
+        saved = False
+        succeed = False
+        try:
+            saved = await history_manager.save_histories_to_spread()
+            succeed = True
+        except Exception as error:
+            Logger.warning(f"Error saving histories to spread: {error}")
+            Logger.warning(f"{error.__class__.__name__}: {error}")
+        
+        if succeed:
+            if saved:
+                await interaction.followup.send("Histories succeeded saved to spread!")
+            else:
+                await interaction.followup.send("Already up to date, nothing to be saved!")
+        else:
+            await interaction.followup.send("Failed to save histories to spread!")
         
 
 async def setup(bot: commands.Bot):

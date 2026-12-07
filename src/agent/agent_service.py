@@ -27,6 +27,9 @@ class AIService:
     
     __tool_schemas: list[ChatCompletionToolUnionParam]
     
+    local_save: bool
+    local_load: bool
+    
     def __init__(self):
         self.__chat_sessions = {}
         self.__model_name = LLM_MODEL or "qwen2.5:3b"
@@ -41,7 +44,10 @@ class AIService:
         
         # Histories
         self.__session_histories = {}
-        self.load_all_histories()
+        self.local_save = True
+        self.local_laod = False
+        if self.local_load:
+            self.load_all_histories_local()
         
         # Tools
         tools_init = []
@@ -98,7 +104,11 @@ class AIService:
     # --- Chat Engage API ---
     def get_chat_session(self, user_id: str, user_name: str | None = None) -> ChatSession:
         if user_id not in self.__chat_sessions:
-            prev_histories = self.__session_histories.get(user_id, [])
+            # Get previous chat histories from history manager
+            prev_histories = history_manager.session_histories.get(user_id, [])
+            if self.local_laod:
+                prev_histories = self.__session_histories.get(user_id, [])
+            
             if prev_histories:
                 Logger.info(f"Previous history for user '{user_id}' found.")
             
@@ -117,33 +127,41 @@ class AIService:
         
         return self.__chat_sessions[user_id]
     
-    def chat_engage_sync(self, user_id: str, prompt: str, auto_save = True, user_name: str | None = None) -> str:
+    def chat_engage_sync(self, user_id: str, prompt: str, user_name: str | None = None) -> str:
         chat_session = self.get_chat_session(user_id, user_name)
         respond = chat_session.send_chat_sync(prompt, user_name)
         if respond is not None:
-            if auto_save:
-                self.save_all_histories()
+            if self.local_save:
+                self.save_all_histories_local()
+                
+            # Pass to history manager
+            self.pass_user_chat_histories(user_id)
+            
             return respond
         else:
             return "❌ Some error occured when calling the AI. Please check the log message."
     
-    async def chat_engage(self, user_id: str, prompt: str, auto_save = True, user_name: str | None = None) -> str:
+    async def chat_engage(self, user_id: str, prompt: str, user_name: str | None = None) -> str:
         chat_session = self.get_chat_session(user_id, user_name)
         respond = await chat_session.send_chat(prompt, user_name)
         if respond is not None:
-            if auto_save:
-                self.save_all_histories()
+            if self.local_save:
+                self.save_all_histories_local()
+                
+            # Pass to history manager
+            self.pass_user_chat_histories(user_id)
+            
             return respond
         else:
             return "❌ Some error occured when calling the AI. Please check the log message."
     
-    def reset_user(self, user_id: str, auto_save = True):
-        self.clear_chat_histories(user_id, auto_save=False)
+    def reset_user(self, user_id: str):
+        self.clear_chat_histories(user_id)
         
-        if auto_save:
-            self.save_all_histories()
+        if self.local_save:
+            self.save_all_histories_local()
     
-    def clear_chat_histories(self, user_id: str, auto_save = True) -> bool:
+    def clear_chat_histories(self, user_id: str) -> bool:
         if user_id in self.__chat_sessions:
             cleared = self.__chat_sessions[user_id].clear()
             if cleared:
@@ -151,8 +169,11 @@ class AIService:
             else:
                 Logger.info(f"Chat session for user '{user_id}' is empty")
             
-            if auto_save:
-                self.save_all_histories()
+            if self.local_save:
+                self.save_all_histories_local()
+            
+            # Pass to history manager
+            self.pass_user_chat_histories(user_id)
                 
             return cleared
         
@@ -162,8 +183,11 @@ class AIService:
                 self.__session_histories[user_id].clear()
                 cleared = True
             
-            if auto_save:
-                self.save_all_histories()
+            if self.local_save:
+                self.save_all_histories_local()
+            
+            # Pass to history manager
+            self.pass_user_chat_histories(user_id)
             
             return cleared
             
@@ -171,14 +195,30 @@ class AIService:
     
     # --- Chat History ---
     def get_chat_histories(self, user_id: str) -> list[ChatCompletionMessageParam]:
+        """Export histories of a chat session, and update session_histories"""
         if user_id in self.__chat_sessions:
-            return self.__chat_sessions[user_id].histories
+            histories = self.__chat_sessions[user_id].histories
+            self.__session_histories = histories
+            return histories.copy()
         
         if user_id in self.__session_histories:
-            return self.__session_histories[user_id]
+            return self.__session_histories[user_id].copy()
         
         Logger.info(f"No recent chat histories found for user '{user_id}'")
         return []
+    
+    # --- Pass history to history manager ---
+    def pass_user_chat_histories(self, user_id: str):
+        """Export the chat histories of a specific user"""
+        user_histories = self.get_chat_histories(user_id)
+        history_manager.pass_history(user_id, user_histories)
+    
+    def pass_all_chat_histories(self):
+        """Export and pass chat histories to history manager"""
+        user_ids = self.__chat_sessions.keys()
+        for user_id in user_ids:
+            user_histories = self.get_chat_histories(user_id)
+            history_manager.pass_history(user_id, user_histories)
     
     # --- Save to json file and load ---
     def save_chat_histories(self, user_id: str, file_name: str):
@@ -209,7 +249,7 @@ class AIService:
             Logger.warning(f"Failed saving the exported history & profile")
             Logger.warning(f"{err.__class__.__name__}: {err}")
     
-    def save_all_histories(self):
+    def save_all_histories_local(self):
         dat: dict[str, object] = {}
         dat["model_name"] = self.__model_name
         dat["instructions"] = self.__instructions
@@ -222,7 +262,7 @@ class AIService:
         with json_path.open("w", encoding="utf-8") as file:
             json.dump(dat, file, indent=2, ensure_ascii=False)
     
-    def load_all_histories(self):
+    def load_all_histories_local(self):
         dat: dict[str, object] = {}
         
         json_path = RESULTS_DIR / "histories.json"
