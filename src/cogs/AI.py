@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import discord
+from discord.ext import commands, tasks
+from discord import app_commands
+from typing import Optional, Literal
+
+import json
+
+# Export file
+import io
+
+# Time counting
+import time
+
+# AI Agent
+from src.agent.agent_service import AgentService
+
+# Save history to spreads
+from src.core.services import history_manager, family_manager
+
+# API
+from src.data.api import *
+# Logger
+from src.utils import Logger
+# Helper
+from src.utils import helper
+
+class AICog(commands.Cog):
+    bot: commands.Bot
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        
+    # --- Events ---
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        """Use gemini API directly in chat in some condition"""
+        # Not the bot itself
+        if message.author == self.bot.user:
+            return
+        
+        # Not another bot
+        if message.author.bot:
+            return
+
+        # Check if bot mentioned
+        bot_mentioned = False
+        if not message.author.bot:
+            if self.bot.user.mentioned_in(message):
+                bot_mentioned = True
+        
+        # Call chat with AI
+        in_dm = not message.guild
+        in_agent_channel = family_manager.message_in_agent_channel(message) or True
+        is_member = family_manager.check_member(message.author) or await self.bot.is_owner(message.author) or True
+        not_prefix = not message.content.startswith('!')
+        condition = (in_dm or in_agent_channel) and not_prefix
+        if condition:
+            if in_dm:
+                if is_member: 
+                    await self.call_chat(message)
+            elif in_agent_channel and bot_mentioned:
+                if is_member:
+                    await self.call_chat(message)
+                else:
+                    await message.reply("Sorry, you are not an member of the family or my owner!")
+            return
+        
+        # Original bot mention reply
+        if bot_mentioned:
+            await message.reply(f"{message.author.mention}, did you just call me?")
+    
+    # -- Helpers --
+    async def call_chat(self, message: discord.Message):
+        # Message should not be empty
+        if not message.content:
+            return
+        
+        user = message.author
+        prompt = message.content
+        
+        # Strip bot mentions
+        bot_mention = self.bot.user.mention
+        mention_len = len(bot_mention)
+        if prompt.startswith(bot_mention + ' '):
+            prompt = prompt[mention_len+1:]
+        elif prompt.startswith(bot_mention):
+            prompt = prompt[mention_len:]
+        if prompt == "":
+            return
+        
+        async with message.channel.typing():
+            response_text = await AgentService.chat_engage(user_id=user.name, prompt=message.content, user_name=user.display_name)
+            response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
+            await message.reply(response_text)
+    
+    # -- Get chat history --
+    @helper.family_member_only
+    @app_commands.command(name="get_chat_history", description="Get chat history with Gemini AI as a file or text")
+    @app_commands.describe(user="Target user to view history for", 
+                           export_format="Choose export format: Readable Markdown text or JSON data")
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @helper.maybe_guilds
+    async def get_chat_history(self, interaction: discord.Interaction, 
+                               user: Optional[discord.User] = None,
+                               export_format: Literal["JSON", "Markdown (Readable)"] = "JSON"):
+        # Acknowledge that a message should be sent later (ignore the default 3 seconds)
+        in_guild = interaction.guild is not None
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
+        ephemeral = in_guild and (not is_agent_channel)
+        await interaction.response.defer(ephemeral=ephemeral)
+        
+        # Check bot
+        requester = interaction.user
+        target_user = user or requester
+        if target_user.bot:
+            await interaction.followup.send(f"{user.mention} is a bot. It won't have any chat history with the AI!")
+            return
+        
+        # Check member or owner
+        is_owner = await self.bot.is_owner(requester)
+        is_member = family_manager.check_member(requester) or is_owner
+        is_checking_others = (user is not None) and (user != requester)
+        if is_checking_others and not(is_member):
+            await interaction.followup.send(f"{requester.mention}, you have to be a family member or my owner to view other's chat history!")
+            return
+        
+        # Deal with format
+        if export_format == "JSON":
+            #chat_history = GeminiAI.export_chat_history(target_user)
+            chat_history = history_manager.get_chat_histories(target_user)
+            chat_history_text = json.dumps(chat_history, indent=2, ensure_ascii=False)
+            file_name = f"chat_history_{target_user.display_name}.json"
+        else:
+            #chat_history_text = GeminiAI.format_chat_history_readable(target_user)
+            chat_history_text = history_manager.get_chat_history_readable(target_user)
+            file_name = f"chat_history_{target_user.display_name}.md"
+        
+        # Check size to send directly as message or export as Discord file attachment
+        if len(chat_history_text) <= 1800:
+            output_text = f"This is the chat history for {target_user.mention}:\n"
+            if export_format == "JSON":
+                output_text += f"```json\n{chat_history_text}\n```"
+            else:
+                output_text += chat_history_text
+            await interaction.followup.send(output_text)
+        else:
+            # Buffer for file attachment
+            output_text = f"This is the chat history for {target_user.mention} (Exceeded character limit, export as attached file):"
+            try:
+                file_buffer = io.BytesIO(chat_history_text.encode('utf-8'))
+                discord_file = discord.File(fp=file_buffer, filename=file_name)
+                await interaction.followup.send(output_text, file=discord_file)
+            except Exception:
+                max_lenth = 20
+                output_text += f"\n(File too large, only export the last {max_lenth} histories)"
+                if chat_history:
+                    chat_history = chat_history[-max_lenth:]
+                file_buffer = io.BytesIO(chat_history_text.encode('utf-8'))
+                discord_file = discord.File(fp=file_buffer, filename=file_name)
+                await interaction.followup.send(output_text, file=discord_file)
+        
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(AICog(bot))

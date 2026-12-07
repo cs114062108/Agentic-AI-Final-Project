@@ -11,6 +11,7 @@ import asyncio
 For resource_manager to get bot's emojis, stickers, sounds
 """
 from src.core.services import resource_manager, family_manager, history_manager
+from src.agent.agent_service import AgentService
 
 # API
 from src.data.api import *

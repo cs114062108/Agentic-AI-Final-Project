@@ -10,7 +10,7 @@ from src.utils import Logger
 
 PARENT = Path(__file__).resolve().parents[1]
 ROOT = Path(os.path.abspath(".")).resolve()
-DATA_DIR = ROOT / "data"
+DATA_DIR = ROOT / "dat"
 
 RESULTS_DIR = ROOT / "results"
 
