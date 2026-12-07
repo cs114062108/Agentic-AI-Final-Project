@@ -1,0 +1,11 @@
+discord.py
+python-dotenv
+Flask
+requests
+aiohttp
+grpcio>=1.83.0
+google-auth
+gspread
+openai
+jsonschema
+pytest
