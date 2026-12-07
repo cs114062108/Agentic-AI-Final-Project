@@ -165,10 +165,21 @@ class Toolbox(ExtensionEngine[ToolType]):
         return f"Sorry, tool '{name}' not available or not found"
     
     # --- Dump and Save Schemas ---
+    def get_prefills(self) -> dict[str, list[str] | None]:
+        tools_prefills: dict[str, list[str] | None] = {}
+        for tool_name, tool in self.tools_dict.items():
+            tools_prefills[tool_name] = tool.prefills_list
+        return tools_prefills
+    
     def save_tool_schemas(self):
         json_path = RESULTS_DIR / "tool_schemas.json"
+        
+        dat: dict[str, object] = {}
+        dat["schemas"] = self.tool_schemas
+        dat["prefills"] = self.get_prefills()
+        
         with json_path.open("w", encoding="utf-8") as file:
-            json.dump(self.tool_schemas, file, indent=2, ensure_ascii=False)
+            json.dump(dat, file, indent=2, ensure_ascii=False)
 
 
 
@@ -184,15 +195,13 @@ if __name__ == "__main__":
     print(f"tool_names: {TestToolbox.tool_names}")
     print(f"tools_dict: {TestToolbox.tools_dict}")
     
-    print(f"tool_schemas: {TestToolbox.tool_schemas}")
-    tool_schemas_text = json.dumps(TestToolbox.tool_schemas, indent=2, ensure_ascii=False)
-    print(tool_schemas_text)
+    #print(f"tool_schemas: {TestToolbox.tool_schemas}")
+    #tool_schemas_text = json.dumps(TestToolbox.tool_schemas, indent=2, ensure_ascii=False)
+    #print(tool_schemas_text)
     
     print()
     print("tool_prefills:")
-    tools_prefills: dict[str, list[str]] = {}
-    for tool_name, tool in TestToolbox.tools_dict.items():
-        tools_prefills[tool_name] = tool.prefills_list
+    tools_prefills = TestToolbox.get_prefills()
     tools_prefills_text = json.dumps(tools_prefills, indent=2, ensure_ascii=False)
     print(tools_prefills_text)
     

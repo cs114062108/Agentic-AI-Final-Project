@@ -38,7 +38,7 @@ class ExtensionEngine(Generic[TOOL_T]):
     def cog_names(self) -> list[str]:
         return list(self.__cogs.keys())
     
-    def add_cog(self, cog: ToolCog):
+    def add_cog(self, cog: ToolCog[TOOL_T]):
         """
         Adds a "cog" to the extension engine.
         

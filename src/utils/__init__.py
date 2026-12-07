@@ -7,6 +7,7 @@ from .data_utils import load_courses, load_profiles, courses_as_text, load_instr
 from .definition import typed_dict_get_keys
 from .definition import MemberData, Grocery
 from .helper import send_error, send_error_ctx
+from .definition import ToolType
 
 __all__ = [
     "Logger",
@@ -21,5 +22,6 @@ __all__ = [
     "MemberData",
     "Grocery",
     "send_error",
-    "send_error_ctx"
+    "send_error_ctx",
+    "ToolType"
 ]

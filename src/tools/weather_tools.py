@@ -3,10 +3,10 @@ from __future__ import annotations
 from src.extension import ExtensionEngine
 from src.extension import ToolCog
 
-from src.utils import Logger
+from src.utils import Logger, ToolType
 from src.utils.weather_utils import get_city_current_weather
 
-cog = ToolCog("weather_tool_cog")
+cog: ToolCog[ToolType] = ToolCog("weather_tool_cog")
 
 @cog.tool()
 def get_current_weather(city: str) -> str:
@@ -14,7 +14,7 @@ def get_current_weather(city: str) -> str:
     return get_city_current_weather(city)
 
 # -- Setup --
-def setup(engine: ExtensionEngine):
+def setup(engine: ExtensionEngine[ToolType]):
     engine.add_cog(cog)
 
 

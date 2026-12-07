@@ -108,7 +108,7 @@ class ToolCog(Generic[TOOL_T]):
         self.tool_schemas = []
         self.tools = []
     
-    def tool(self, name: str | None = None, prefills: list[str] | None = None) -> Callable[[TOOL_T], Tool[TOOL_T]]:
+    def tool(self, *, name: str | None = None, prefills: list[str] | None = None) -> Callable[[TOOL_T], Tool[TOOL_T]]:
         """Customized decorator that adds a function to the tool cog object as a tool
         
         Args:

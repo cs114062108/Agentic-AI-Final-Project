@@ -73,7 +73,8 @@ def generate_schema(func: ToolType, name: str | None = None, prefills_list: list
     sig = inspect.signature(func)
     
     func_info: FuncInfo = {}
-    func_info["name"] = name if name else func.__name__
+    func_name = name if name else func.__name__
+    func_info["name"] = func_name
     func_info["description"] = inspect.getdoc(func) or ""
     
     param_info: FuncParam = {}
@@ -83,8 +84,16 @@ def generate_schema(func: ToolType, name: str | None = None, prefills_list: list
     param_info["required"] = []
     
     hints = get_type_hints(func)
+    
+    parameters = sig.parameters
+    
+    # Check if prefill is in params
+    if prefills_list:
+        for prefill in prefills_list:
+            if prefill not in parameters:
+                raise TypeError(f"{name}() got an unexpected keyword prefill argument '{prefill}'")
 
-    for name, param in sig.parameters.items():
+    for name, param in parameters.items():
         if prefills_list and (name in prefills_list):
             continue
         

@@ -243,9 +243,9 @@ class BotEngine(commands.Bot):
             if self.owner:
                 Logger.info("Found owner!")
                 Logger.info("Send to owner!")
-                msg_text = f"Greetings, my owner {self.owner.display_name}!"
-                await self.send_to_owner(msg_text)
-                await self.report_to_owner(msg_text)
+                #msg_text = f"Greetings, my owner {self.owner.display_name}!"
+                #await self.send_to_owner(msg_text)
+                #await self.report_to_owner(msg_text)
 
         return is_bot_owner
       
