@@ -186,7 +186,7 @@ class ChatSession:
         Returns:
             str | None: The chat response text if success, else None
         """
-        return await self.run_blocking(self.send_chat, prompt, new_user_name)
+        return await self.run_blocking(self.send_chat_sync, prompt, new_user_name)
     
     def send_chat_sync(self, prompt: str, new_user_name: str | None = None) -> str | None:
         """Engage chat with the AI in a continuous chat session

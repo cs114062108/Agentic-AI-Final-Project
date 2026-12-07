@@ -107,7 +107,7 @@ class AICog(commands.Cog):
                                export_format: Literal["JSON", "Markdown (Readable)"] = "JSON"):
         # Acknowledge that a message should be sent later (ignore the default 3 seconds)
         in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction) or True
         ephemeral = in_guild and (not is_agent_channel)
         await interaction.response.defer(ephemeral=ephemeral)
         
