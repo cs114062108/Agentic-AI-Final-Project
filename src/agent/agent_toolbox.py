@@ -14,6 +14,9 @@ from src.extension import ExtensionEngine, ToolCog, Tool
 
 from openai.types.chat import ChatCompletionToolUnionParam
 
+# (tool_name, snapshot_object, merged_call_context)
+UndoRecord: TypeAlias = tuple[str, object, dict[str, object]]
+
 class Toolbox(ExtensionEngine[ToolType]):
     # -- Tools --
     initial_extensions: list[str]
@@ -56,10 +59,10 @@ class Toolbox(ExtensionEngine[ToolType]):
         return fills
 
     # --- Snapshot & Restore Management ---
-    def take_snapshots(self, prefills: dict[str, object] | None = None) -> dict[str, Any]:
+    def take_snapshots(self, prefills: dict[str, object] | None = None) -> dict[str, object]:
         """Take state snapshots for all tools that register a snapshotter & restorer."""
         prefills = prefills or {}
-        snapshots: dict[str, Any] = {}
+        snapshots: dict[str, object] = {}
         
         for name, tool in self.tools_dict.items():
             if isinstance(tool, Tool) and tool.has_restorer():
@@ -84,13 +87,27 @@ class Toolbox(ExtensionEngine[ToolType]):
                 except Exception as err:
                     Logger.warning(f"[Toolbox Restore] Failed restoring state for '{name}': {err}")
     
+    # --- Rollback Management (LIFO) ---
+    def rollback(self, undo_stack: list[UndoRecord]):
+        """Restore tool states in reverse chronological order (LIFO)."""
+        while undo_stack:
+            name, snapshot, call_context = undo_stack.pop()
+            tool = self.tools_dict.get(name)
+            if isinstance(tool, Tool) and tool.has_restorer():
+                try:
+                    tool.restore(snapshot, call_context)
+                    Logger.info(f"[Toolbox Rollback] Successfully restored state for tool '{name}'")
+                except Exception as err:
+                    Logger.warning(f"[Toolbox Rollback] Failed restoring state for '{name}': {err}")
+    
     # --- Process Tools ---
     def process_tool(
         self, name: str, args_text: str, 
         prefills: dict[str, object] | None = None,
-        additional_tools: dict[str, ToolType] | None = None
+        additional_tools: dict[str, ToolType] | None = None,
+        undo_stack: list[UndoRecord] | None = None
     ) -> tuple[bool, str]:
-        """Processes registered tools and additional tools
+        """Processes registered tools and captures pre-execution snapshots if undo_stack is provided.
 
         Args:
             name (str): The name of the tool
@@ -126,6 +143,7 @@ class Toolbox(ExtensionEngine[ToolType]):
             Logger.info(f"[Tool] Processing tool '{name}'...")
             Logger.info(f"[Tool] {args_text}")
             try:
+                fills: dict[str, object] = {}
                 if isinstance(tool, Tool) and tool.has_prefills():
                     try:
                         fills = self._resolve_prefills(tool, prefills)
@@ -135,9 +153,17 @@ class Toolbox(ExtensionEngine[ToolType]):
                         return (succeeded, result)
                     
                     Logger.info(f"[Tool Prefill] Tool '{name}' prefills satisfied: {fills}")
-                    result = tool(**fills, **args)
-                else:
-                    result = tool(**args)
+                
+                # Capture snapshot right before execution using merged context (args + prefills)
+                if isinstance(tool, Tool) and tool.has_restorer() and undo_stack is not None:
+                    call_context: dict[str, object] = {**args, **fills}
+                    try:
+                        snapshot = tool.take_snapshot(call_context)
+                        undo_stack.append((name, snapshot, call_context))
+                    except Exception as snap_err:
+                        Logger.warning(f"[Toolbox Snapshot] Failed taking snapshot for '{name}': {snap_err}")
+
+                result = tool(**fills, **args) if fills else tool(**args)
                 Logger.info(f"[Tool] Tool '{name}' execution completed")
                 succeeded = True
                 return (succeeded, result)
@@ -171,38 +197,50 @@ class Toolbox(ExtensionEngine[ToolType]):
             tools_prefills[tool_name] = tool.prefills_list
         return tools_prefills
     
+    def get_has_restorer(self) -> dict[str, bool]:
+        has_restorers: dict[str, bool] = {}
+        for tool_name, tool in self.tools_dict.items():
+            has_restorers[tool_name] = tool.has_restorer()
+        return has_restorers
+    
     def save_tool_schemas(self):
         json_path = RESULTS_DIR / "tool_schemas.json"
         
         dat: dict[str, object] = {}
         dat["schemas"] = self.tool_schemas
         dat["prefills"] = self.get_prefills()
+        dat["has_restorer"] = self.get_has_restorer()
         
         with json_path.open("w", encoding="utf-8") as file:
             json.dump(dat, file, indent=2, ensure_ascii=False)
 
+    def show(self):
+        print()
+        print("----- Test -----")
+        print(f"cog_names: {self.cog_names}")
+        print(f"tools: {self.tools}")
+        print(f"tool_names: {self.tool_names}")
+        print(f"tools_dict: {self.tools_dict}")
+        print()
+        print("tool_prefills:")
+        tools_prefills = self.get_prefills()
+        tools_prefills_text = json.dumps(tools_prefills, indent=2, ensure_ascii=False)
+        print(tools_prefills_text)
+        
+        print()
+        print("Tool Information:")
+        for tool in self.tools:
+            print(f"Tool '{tool.name}'")
+            print(f"\t Has prefills: {tool.has_prefills()}")
+            if tool.has_prefills():
+                print(f"\t Prefills: {tool.prefills_list}")
+            print(f"\t Has restorer: {tool.has_restorer()}")
 
+        self.save_tool_schemas()
 
 
 if __name__ == "__main__":
     tools_init = []
     TestToolbox = Toolbox(tools=tools_init)
     
-    print()
-    print("----- Test -----")
-    print(f"cog_names: {TestToolbox.cog_names}")
-    print(f"tools: {TestToolbox.tools}")
-    print(f"tool_names: {TestToolbox.tool_names}")
-    print(f"tools_dict: {TestToolbox.tools_dict}")
-    
-    #print(f"tool_schemas: {TestToolbox.tool_schemas}")
-    #tool_schemas_text = json.dumps(TestToolbox.tool_schemas, indent=2, ensure_ascii=False)
-    #print(tool_schemas_text)
-    
-    print()
-    print("tool_prefills:")
-    tools_prefills = TestToolbox.get_prefills()
-    tools_prefills_text = json.dumps(tools_prefills, indent=2, ensure_ascii=False)
-    print(tools_prefills_text)
-    
-    TestToolbox.save_tool_schemas()
+    TestToolbox.show()

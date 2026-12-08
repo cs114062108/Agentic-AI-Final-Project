@@ -87,5 +87,11 @@
       "user_name"
     ],
     "get_current_weather": null
+  },
+  "has_restorer": {
+    "read_all_groceries": false,
+    "record_groceries": true,
+    "delete_grocery_item": true,
+    "get_current_weather": false
   }
 }

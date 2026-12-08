@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Optional, Any, TYPE_CHECKING, TypeVar, ParamSpec, Generic, Callable, Coroutine
 from functools import wraps
+import inspect
 import json
 
 from openai.types.chat import ChatCompletionToolUnionParam
@@ -12,6 +13,9 @@ from src.extension import errors
 from src.utils.tool_utils import generate_schema
 
 TOOL_T = TypeVar('TOOL_T')
+
+class AlreadyRegistered(Exception):
+    pass
 
 class Tool(Generic[TOOL_T]):
     __func: TOOL_T
@@ -41,6 +45,18 @@ class Tool(Generic[TOOL_T]):
         # Schemas
         self.__schema = generate_schema(self.__func, name=self.name, prefills_list=self.prefills_list)
     
+    @staticmethod
+    def _filter_kwargs_for_func(func: Callable, context: dict[str, object]) -> dict[str, object]:
+        """Filter context dictionary to only include parameters accepted by `func`."""
+        sig = inspect.signature(func)
+        for param in sig.parameters.values():
+            if param.kind == inspect.Parameter.VAR_KEYWORD:
+                return context.copy()
+        return {
+            k: v for k, v in context.items()
+            if k in sig.parameters
+        }
+    
     @property
     def schema(self) -> ChatCompletionToolUnionParam:
         return self.__schema.copy()
@@ -65,25 +81,53 @@ class Tool(Generic[TOOL_T]):
     # --- Snapshot & Restorer Decorators ---
     def snapshotter(self, func: Callable | Coroutine):
         """Decorator that registers a function to capture state snapshot before tool execution"""
+        if self.__snapshot_func:
+            raise AlreadyRegistered(
+                f"You already have registered the function '{self.__snapshot_func.__name__}()'"
+                f" as the snapshot function of tool '{self.name}'"
+            )
+        
         self.__snapshot_func = func
+        
+        if self.__restore_func and self.__restore_func.__name__ == self.__snapshot_func.__name__:
+            raise AlreadyRegistered(
+                f"You may has registered the same function '{self.__restore_func.__name__}()'"
+                " both as the restorer and the snapshotter"
+            )
+        
         return func
 
     def restorer(self, func: Callable | Coroutine):
         """Decorator that registers a function to restore state from a snapshot"""
+        if self.__restore_func:
+            raise AlreadyRegistered(
+                f"You already have registered the function '{self.__restore_func.__name__}()'"
+                f" as the restore function of tool '{self.name}'"
+            )
+        
         self.__restore_func = func
+        
+        if self.__snapshot_func and self.__snapshot_func.__name__ == self.__restore_func.__name__:
+            raise AlreadyRegistered(
+                f"You may has registered the same function '{self.__snapshot_func.__name__}()'"
+                "both as the snapshotter and the restorer"
+            )
+        
         return func
 
     def has_restorer(self) -> bool:
         return (self.__snapshot_func is not None) and (self.__restore_func is not None)
 
-    def take_snapshot(self, **prefills) -> object:
+    def take_snapshot(self, call_context: dict[str, object]) -> object:
         if self.__snapshot_func is None:
             return None
-        return self.__snapshot_func(**prefills)
+        filtered_kwargs = self._filter_kwargs_for_func(self.__snapshot_func, call_context)
+        return self.__snapshot_func(**filtered_kwargs)
 
-    def restore(self, snapshot: object, **prefills):
+    def restore(self, snapshot: object, call_context: dict[str, object]):
         if self.__restore_func is not None:
-            self.__restore_func(snapshot, **prefills)
+            filtered_kwargs = self._filter_kwargs_for_func(self.__restore_func, call_context)
+            self.__restore_func(snapshot, **filtered_kwargs)
     
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}('{self.name}')"
@@ -137,7 +181,7 @@ class ToolCog(Generic[TOOL_T]):
         schemas_text = json.dumps(self.tool_schemas, indent=2, ensure_ascii=False)
         print(f"Cog tool schemas:\n{schemas_text}")
         print()
-        print("Prefills:")
+        print("Tool Information:")
         for tool in self.tools:
             print(f"Tool '{tool.name}'")
             print(f"\t Has prefills: {tool.has_prefills()}")

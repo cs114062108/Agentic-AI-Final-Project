@@ -6,6 +6,7 @@ from src.extension import ToolCog
 from src.utils import Logger, ToolType
 from src.core.services import family_manager
 import json
+from copy import deepcopy
 
 cog: ToolCog[ToolType] = ToolCog("grocery_tool_cog")
 
@@ -93,6 +94,21 @@ def delete_grocery_item(item_name: str, user_name: str) -> str:
     Logger.info(f"[Delete Grocery Tool] {result}")
     return result
 
+# --- Shared Snapshotter & Restorer (only needs `item_name` from Agent args) ---
+@record_groceries.snapshotter
+@delete_grocery_item.snapshotter
+def _snapshot_grocery_item(item_name: str) -> dict | None:
+    item_data = family_manager.grocery_dict.get(item_name)
+    return deepcopy(item_data) if item_data is not None else None
+
+@record_groceries.restorer
+@delete_grocery_item.restorer
+def _restore_grocery_item(snapshot: dict | None, item_name: str):
+    if snapshot is None:
+        # The item did not exist before this tool call, so remove it on rollback
+        family_manager.grocery_dict.pop(item_name, None)
+    else:
+        family_manager.grocery_dict[item_name] = deepcopy(snapshot)
 
 # -- Setup --
 def setup(engine: ExtensionEngine[ToolType]):

@@ -19,7 +19,7 @@ from src.utils import Logger
 
 if TYPE_CHECKING:
     from src.agent.agent_service import AIService
-    from src.agent.agent_toolbox import Toolbox
+    from src.agent.agent_toolbox import Toolbox, UndoRecord
 
 StateProvider: TypeAlias = Callable[[str], str | None]
 
@@ -130,9 +130,10 @@ class ChatSession:
             prefills["user_id"] = self.__user_id
         return prefills
 
-    def handle_tool_call(
+    def handle_tool_calls(
         self, message: ChatCompletionMessage,
-        histories: list[ChatCompletionMessageParam]
+        histories: list[ChatCompletionMessageParam],
+        undo_stack: list[UndoRecord] | None = None
     ) -> bool:
         
         # Prepare prefills
@@ -146,7 +147,9 @@ class ChatSession:
                 name = call.function.name
                 args_text = call.function.arguments
                 if self.__tool_box:
-                    succeeded, result = self.__tool_box.process_tool(name, args_text, prefills=prefills)
+                    succeeded, result = self.__tool_box.process_tool(
+                        name, args_text, prefills=prefills, undo_stack=undo_stack
+                    )
                 else:
                     succeeded = False
                     result = "Sorry, the tool proccessor is currently unavailable now. Please report to the user."
@@ -212,9 +215,8 @@ class ChatSession:
         histories = self.__histories.copy()
         histories.append({"role": "user", "content": prompt})
         
-        # Take snapshots via Toolbox before executing any turns/tools
-        prefills = self._get_prefills()
-        snapshots = self.__tool_box.take_snapshots(prefills) if self.__tool_box else {}
+        # Per-call undo stack populated lazily as tools are invoked
+        undo_stack: list[UndoRecord] = []
         
         Logger.info("The AI is thinking...")
         
@@ -248,7 +250,7 @@ class ChatSession:
                 if choice.finish_reason == "length":
                     Logger.warning("AI response was truncated due to token limit.")
                     if self.__tool_box:
-                        self.__tool_box.restore_snapshots(snapshots, prefills)
+                        self.__tool_box.rollback(undo_stack)
                     return None
                 
                 # Collect content even when tool_calls exist
@@ -257,7 +259,7 @@ class ChatSession:
                 
                 # Handle tool calls
                 if response_message.tool_calls:
-                    self.handle_tool_call(response_message, histories)
+                    self.handle_tool_calls(response_message, histories, undo_stack=undo_stack)
                     continue
             
                 # Add the AI's respones to the histories
@@ -276,7 +278,7 @@ class ChatSession:
             Logger.warning(f"{err.__class__.__name__}: {err}")
             # Restore all tool states on any API or runtime exception
             if self.__tool_box:
-                self.__tool_box.restore_snapshots(snapshots, prefills)
+                self.__tool_box.rollback(undo_stack)
             return None
     
     def clear(self) -> bool:
