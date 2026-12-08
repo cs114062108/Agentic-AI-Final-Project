@@ -44,35 +44,30 @@ class FamilyCog(commands.Cog):
         if not family_manager.grocery_updated:
             return
         
-        # Check if is on cloud
-        if not IS_CLOUD:
-            return
-        
-        Logger.info("Groceries updated, auto saving to spread:")
-        
         saved = False
         succeed = False
         try:
+            Logger.info("[Grocery Task] Groceries updated, auto saving to spread:")
             saved = await family_manager.save_all_grocery_to_spread()
             succeed = True
         except Exception as error:
-            Logger.warning(f"Error saving grocery to spread: {error}")
+            Logger.warning(f"[Grocery Task] Error saving grocery to spread: {error}")
             Logger.warning(f"{error.__class__.__name__}: {error}")
         
         if succeed:
             if saved:
-                Logger.info("Grocery succeeded saved to spread!")
+                Logger.info("[Grocery Task] Grocery succeeded saved to spread!")
             else:
-                Logger.info("Already up to date, nothing to be saved!")
+                Logger.info("[Grocery Task] Already up to date, nothing to be saved!")
         else:
-            Logger.warning("Failed to save grocery to spread!")
+            Logger.warning("[Grocery Task] Failed to save grocery to spread!")
     
     @save_groceries_task.before_loop
     async def before_save_groceries_task(self):
         # Very important: Wait until the bot is logged in before starting
-        Logger.info("Grocery task waiting for ready!")
+        Logger.info("[Grocery Task] Grocery task waiting for ready!")
         await self.bot.wait_until_ready()
-        Logger.info("Ready for grocery task!")
+        Logger.info("[Grocery Task] Ready for grocery task!")
     
     # -- Groceries --
     #@helper.family_member_only
