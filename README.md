@@ -1,4 +1,20 @@
-# Agentic AI Final Project
+# LifeTogether · Discord 家庭生活助理
+
+在 Discord 用按鈕和表單管理家事、採買、共同庫存、食材與分帳。先把單一家庭／伺服器的流程做好，隊友不需另開網站。
+
+**日常從 `/life` 開始**；`/help` 也能開啟生活面板。新增家事與採買用表單，認領／完成直接點卡片，分帳用選人元件與私人確認。AI 先填草稿，確認後才變更核心資料。
+
+- [新版操作說明](docs/Discord_Product_v1.md)：按鈕、表單、常用範本、批次採買、週期家事、低庫存採買、隱私與權限。
+- [驗證紀錄](docs/Product_Test_Report.md)：自動測試與仍需學校實機驗收的範圍。
+- [部署與更新](docs/Product_Deployment.md)：Windows Git 更新、學校 Python、備份與升級步驟。
+
+執行環境：Python 3.12 以上，`discord.py>=2.7,<3`。維持現有 `.env`、`creds.json` 與 `LIFE_DB_PATH`。安裝 `requirements.txt` 後執行 `python -m pytest -q`；Linux 依部署說明使用 `bash scripts/run_lifetogether.sh`。
+
+核心資料使用 SQLite 原子交易持久保存；保留既有 Google Sheets 整合。此版擴充欄位，不清空原本家庭資料。分帳只記錄應收應付與收款確認，不會轉帳。
+
+---
+
+# 原始專案結構與協作說明
 ## Python Code Structure
 ### Code Sturcture
 ```

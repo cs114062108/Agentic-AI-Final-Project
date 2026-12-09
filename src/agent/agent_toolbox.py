@@ -173,6 +173,11 @@ class Toolbox(ExtensionEngine[ToolType]):
                 family = family_manager.life_store.family_snapshot()
                 if family is not None and not family['members'].get(str(actor), {}).get('active', False):
                     raise LifeError('僅有效的家庭成員可以使用工具。')
+                if prefills.get('confirm_writes'):
+                    from src.agent.action_drafts import prepare
+                    draft_result = prepare(family_manager.life_store, actor, name, args, prefills)
+                    if draft_result is not None:
+                        return True, draft_result
                 # The SQLite transaction checks this actor again, covering removal
                 # while an LLM request or tool operation was waiting in flight.
                 with tool_actor_context(actor):
@@ -183,7 +188,10 @@ class Toolbox(ExtensionEngine[ToolType]):
             except Exception as err:
                 Logger.warning(f"[Tool Failed] Error processing tool '{name}'")
                 Logger.warning(f"{err.__class__.__name__}: {err}")
-                result = f"The tool '{name}' has failed when executing with unprovided reasons"
+                if isinstance(err, (LifeError, ValueError, TypeError)):
+                    result = json.dumps({'ok': False, 'error': str(err)}, ensure_ascii=False)
+                else:
+                    result = json.dumps({'ok': False, 'error': '工具暫時無法完成操作，請稍後重試或使用生活面板。'}, ensure_ascii=False)
                 return (succeeded, result)
 
         Logger.warning(f"[No Tool] Tool named '{name}' not found")
@@ -257,3 +265,4 @@ if __name__ == "__main__":
     TestToolbox = Toolbox(tools=tools_init)
     
     TestToolbox.show()
+

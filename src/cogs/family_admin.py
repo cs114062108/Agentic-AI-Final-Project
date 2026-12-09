@@ -240,18 +240,19 @@ class FamilyAdminCog(commands.GroupCog, group_name='family', group_description='
         if not self.manager.in_household(interaction.guild_id):
             raise LifeError('請在家庭伺服器使用此指令。')
         guide = (
-            '管理者先用 /family setup 選擇聊天頻道並登記自己。\n'
-            '用 /family add 選取成員並填寫稱呼，/family rename 可修改稱呼。\n'
-            '用 /family channel 修改聊天頻道，/family reminders 設定提醒。\n'
-            '安靜時段採台灣時間，例如 quiet_start 22:00、quiet_end 08:00。'
-            '起訖都填 off 可清除安靜時段。\n\n'
-            '日常先開 /life_dashboard 查看待辦與未結款。\n'
-            '用 /life_task 建立任務，再用 /life_action 認領、完成或釋出。\n'
-            '用 /life_food 登記食材保存期限，/life_expense 登記共同支出。\n'
-            '在設定的聊天頻道 @本機器人，例如「幫我建立明天倒垃圾的家事任務」。\n'
-            '每位家庭成員都要先由管理者登記，才能使用生活資料與自然語言工具。\n\n'
-            '移除前請先完成或釋出認領任務，並由付款者確認收到未結款。'
-            '管理者可以用 /family history 查看操作紀錄，/family status 檢查連線與同步。'
+            '輸入 /life，或按共用生活面板，就能使用按鈕和表單。\n'
+            '管理者：家庭設定 → 新增成員，直接選取 Discord 帳號並填稱呼。\n'
+            '家庭設定也能修改聊天頻道、提醒與安靜時段，或建立共用面板。\n\n'
+            '新增家事／採買：填名稱與數量，期限可留空或填「明天 18:00」。\n'
+            '批次採買：貼上「雞蛋2盒、牛奶1瓶」，確認清單後一起建立。\n'
+            '任務卡按「我來處理」後才能完成；採買完成才會入庫，而且只入庫一次。\n'
+            '我的分帳：選取成員，預覽分攤金額再確認。結清只是記錄付款人收到款項，不會轉帳。\n'
+            '庫存與食材：補貨、消耗、設定最低庫存與保存期限。\n'
+            '常用範本／週期家事：重複使用常見工作，或每天／每週自動建立待認領家事。\n\n'
+            '@助理描述需求，AI 會先整理成草稿；開啟私人確認卡後再套用。\n'
+            '分帳與表單是私人畫面；共同任務會顯示在設定的聊天頻道。\n'
+            '按鈕若過期，重新輸入 /life；待確認草稿會保留十分鐘。\n'
+            '管理者可從家庭設定查看狀態與操作紀錄。'
         )
         await send_private(interaction, embed=discord.Embed(title='LifeTogether 使用指南', description=guide))
 
@@ -301,9 +302,11 @@ class FamilyAdminCog(commands.GroupCog, group_name='family', group_description='
             raise LifeError(f'目前共有 {pages} 頁。')
         lines = []
         for record in history[(page - 1) * 8:page * 8]:
-            details = json.dumps(record['details'], ensure_ascii=False)
-            details = details if len(details) <= 380 else details[:379] + '…'
-            lines.append(f"{record['at']} · {record['action']} · 操作者 {record['actor']}\n{details}")
+            from src import life_present as show
+            actions = {'family.setup': '初始化家庭', 'family.add': '新增成員', 'family.rename': '修改稱呼',
+                       'family.remove': '停用成員', 'family.channel': '變更聊天頻道', 'family.reminders': '更新提醒設定'}
+            details = '、'.join(f'{show.safe(k,40)}：{show.safe(v,120)}' for k,v in record['details'].items())[:380]
+            lines.append(f"{show.display_time(record['at'])} · {actions.get(record['action'],record['action'])} · {show.name(self.store,record['actor'])}\n{details}")
         embed = discord.Embed(title='家庭操作紀錄', description='\n\n'.join(lines) or '尚無紀錄')
         embed.set_footer(text=f'第 {page}/{pages} 頁')
         await send_private(interaction, embed=embed)

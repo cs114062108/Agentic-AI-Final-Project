@@ -107,12 +107,12 @@ class AICog(commands.Cog):
                 if is_member:
                     await self.call_chat(message)
                 else:
-                    await message.reply("Sorry, you are not an member of the family or my owner!")
+                    await message.reply("你尚未登記為家庭成員，請管理者從 /life → 家庭設定新增你。")
             return
         
         # Original bot mention reply
         if bot_mentioned:
-            await message.reply(f"{message.author.mention}, did you just call me?")
+            await message.reply('請到設定的聊天頻道 @我，或輸入 /life 開啟生活面板。')
     
     # -- Helpers --
     async def call_chat(self, message: discord.Message):
@@ -144,10 +144,21 @@ class AICog(commands.Cog):
                 member = family_manager.get_member_data_by_id(user.id) or {}
                 alias = member.get('alias') or member.get('role') or user.display_name
                 response_text = await AgentService.chat_engage(user_id=str(user.id), prompt=prompt, user_name=alias)
+                draft_ids = AgentService.take_pending_drafts(str(user.id))
             if not family_manager.check_member(user):
                 return
             response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
-            await message.reply(response_text[:1950], allowed_mentions=discord.AllowedMentions.none())
+            # Model answers can include earlier financial context, so always open them privately.
+            if message.guild is not None or draft_ids:
+                from src.life_ui import AIResultView
+                if message.guild is None:
+                    await message.reply('已整理好內容。請到家庭伺服器使用 /life 查看待確認草稿，並在那裡確認操作。', allowed_mentions=discord.AllowedMentions.none())
+                    return
+                view = AIResultView(self.bot, user.id, response_text[:1900], draft_ids)
+                view.message = await message.reply('已整理好你的草稿，點下方按鈕查看與確認。' if draft_ids else '已整理好回覆，點下方按鈕私下查看。',
+                                                   view=view, allowed_mentions=discord.AllowedMentions.none())
+            else:
+                await message.reply(response_text[:1950], allowed_mentions=discord.AllowedMentions.none())
     
     # -- Get chat history --
     #@helper.family_member_only
@@ -258,3 +269,4 @@ class AICog(commands.Cog):
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(AICog(bot))
+

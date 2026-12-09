@@ -1,4 +1,4 @@
-discord.py
+discord.py>=2.7,<3
 python-dotenv
 Flask
 requests
@@ -9,3 +9,4 @@ gspread
 openai
 jsonschema
 pytest
+

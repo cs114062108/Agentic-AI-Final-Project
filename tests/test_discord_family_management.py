@@ -418,7 +418,7 @@ def test_tool_module_failure_aborts_startup(app, monkeypatch):
         Toolbox(tools=[])
 
 
-def test_real_main_tree_serializes_all_34_operations(app, monkeypatch):
+def test_real_main_tree_serializes_all_35_operations(app, monkeypatch):
     async def exercise():
         from src.core.bot_service import BotService
         from src.command_sync import command_paths
@@ -431,8 +431,9 @@ def test_real_main_tree_serializes_all_34_operations(app, monkeypatch):
             await BotService.setup_hook()
             roots = BotService.tree.get_commands()
             paths = command_paths(roots)
-            assert len(roots) == 26
-            assert len(paths) == 34
+            assert len(roots) == 27
+            assert len(paths) == 35
+            assert 'life' in paths
             for name in ('family setup', 'family add', 'family rename', 'family remove',
                          'family channel', 'family reminders', 'family guide', 'family status',
                          'family history', 'life_dashboard', 'add_grocery', 'life_task', 'life_expense'):
@@ -465,3 +466,4 @@ def test_internal_add_member_still_accepts_a_discord_user(app):
         assert saved['alias'] == 'Four'
         assert app.manager.get_role_member('Four') is resolved
     run(exercise())
+

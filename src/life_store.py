@@ -8,11 +8,13 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
+from src.life_product import ProductStore
 
 TZ = timezone(timedelta(hours=8))
 class LifeError(ValueError): pass
 
 _tool_actor = ContextVar('lifetogether_tool_actor', default=None)
+_active_state = ContextVar('lifetogether_active_transaction', default=None)
 
 @contextmanager
 def tool_actor_context(actor):
@@ -21,6 +23,9 @@ def tool_actor_context(actor):
         yield
     finally:
         _tool_actor.reset(token)
+
+def current_tool_actor():
+    return _tool_actor.get()
 
 def now(): return datetime.now(timezone.utc)
 def iso(t): return t.astimezone(timezone.utc).isoformat()
@@ -44,12 +49,19 @@ def cents(value):
         return int(v)
     except (InvalidOperation, TypeError, ValueError): raise LifeError('金額無效')
 
-class LifeStore:
+class LifeStore(ProductStore):
     def __init__(self,path): self.path=Path(path)
     @contextmanager
     def state(self,write=False):
+        active = _active_state.get()
+        if active is not None and active[0] is self:
+            if write and not active[2]:
+                raise LifeError('不能在唯讀交易中修改資料。')
+            yield active[1]
+            return
         self.path.parent.mkdir(parents=True,exist_ok=True)
         c=sqlite3.connect(self.path,timeout=15)
+        token = None
         try:
             c.execute('CREATE TABLE IF NOT EXISTS household (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)')
             c.commit(); c.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
@@ -58,6 +70,7 @@ class LifeStore:
             actor = _tool_actor.get()
             if actor is not None:
                 self._require_active_actor(d, actor)
+            token = _active_state.set((self, d, write))
             if write:
                 yield d
                 c.execute('INSERT INTO household VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',(json.dumps(d,ensure_ascii=False),))
@@ -65,7 +78,10 @@ class LifeStore:
             else: yield d
         except BaseException:
             c.rollback(); raise
-        finally: c.close()
+        finally:
+            if token is not None:
+                _active_state.reset(token)
+            c.close()
     def log(self,d,actor,action,ref):
         d['audit'].append({'at':iso(now()),'actor':str(actor),'action':action,'ref':ref})
         d['audit']=d['audit'][-1000:]
@@ -179,7 +195,7 @@ class LifeStore:
             if task_id:
                 t=self._task(d,task_id)
                 if t['status']!='DONE' or t['assignee']!=actor:raise LifeError('只能對本人已完成任務登記支出')
-                if any(e['task_id']==task_id for e in d['expenses'].values()):raise LifeError('此任務已登記支出')
+                if any(e['task_id']==task_id and not e.get('voided') for e in d['expenses'].values()):raise LifeError('此任務已登記支出')
             q,r=divmod(total,len(ids)); shares={u:q+(i<r) for i,u in enumerate(ids)}
             e={'id':uid(),'title':text(title),'payer':actor,'cents':total,'shares':shares,'task_id':task_id,'at':iso(now()),'settled':[]}
             d['expenses'][e['id']]=e; self.log(d,actor,'expense',e['id']);return e
@@ -189,6 +205,7 @@ class LifeStore:
         with self.state() as d:
             b={}
             for e in d['expenses'].values():
+                if e.get('voided'):continue
                 for u,v in e['shares'].items():
                     if u==e['payer'] or u in e['settled']:continue
                     b[u]=b.get(u,0)-v;b[e['payer']]=b.get(e['payer'],0)+v
@@ -197,6 +214,7 @@ class LifeStore:
         with self.state(True) as d:
             self._require_active_actor(d, actor)
             e=d['expenses'].get(id)
+            if e and e.get('voided'):raise LifeError('這筆支出已撤銷，不需結清。')
             if not e or e['payer']!=str(actor) or debtor not in e['shares'] or debtor==str(actor):raise LifeError('僅付款者可確認已收到指定分攤款')
             if debtor not in e['settled']:e['settled'].append(debtor);self.log(d,actor,'settle',id)
             return e
@@ -360,6 +378,8 @@ class LifeStore:
                  if task['status'] == 'CLAIMED' and task['assignee'] == member_id]
         expenses = []
         for expense in state['expenses'].values():
+            if expense.get('voided'):
+                continue
             unpaid = [debtor for debtor, share in expense['shares'].items()
                       if share > 0 and debtor != expense['payer'] and debtor not in expense['settled']]
             if unpaid and (expense['payer'] == member_id or member_id in unpaid):
@@ -453,6 +473,8 @@ class LifeStore:
                     low_stock.append({**threshold, 'amount': amount})
             receivable = payable = 0
             for expense in state['expenses'].values():
+                if expense.get('voided'):
+                    continue
                 for debtor, share in expense['shares'].items():
                     if debtor == expense['payer'] or debtor in expense['settled']:
                         continue
@@ -481,3 +503,4 @@ class LifeStore:
             connection.execute('UPDATE household SET data=data WHERE id=1')
             connection.rollback()
             return healthy
+

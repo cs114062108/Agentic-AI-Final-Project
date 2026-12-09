@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Callable, TypeAlias
 from copy import deepcopy
 import asyncio
 import functools
+import threading
+from datetime import datetime, timedelta, timezone
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
@@ -46,7 +48,8 @@ class ChatSession:
         user_name: str | None = None,
         histories: list[ChatCompletionMessageParam] | None = None,
         tool_schemas: list[ChatCompletionToolUnionParam] | None = None,
-        state_provider: StateProvider | None = None
+        state_provider: StateProvider | None = None,
+        confirm_writes: bool = False
     ):
         # Service & Toolbox
         self.__service = None
@@ -66,6 +69,12 @@ class ChatSession:
         
         # Dynamic State Provider
         self.__state_provider = state_provider
+        self.__confirm_writes = confirm_writes
+        self.__pending_drafts = []
+        self.__turn_time = None
+        self.__current_prompt = ''
+        self.__tool_feedback = []
+        self.__lock = threading.RLock()
         
         # Histories
         self.__init_histories = []
@@ -129,7 +138,15 @@ class ChatSession:
             prefills["user_name"] = self.__user_name
         if self.__user_id is not None:
             prefills["user_id"] = self.__user_id
+        if self.__confirm_writes:
+            prefills.update(confirm_writes=True, draft_sink=self.__pending_drafts,
+                            user_prompt=self.__current_prompt, turn_time=self.__turn_time)
         return prefills
+
+    def take_pending_drafts(self):
+        with self.__lock:
+            drafts, self.__pending_drafts = self.__pending_drafts, []
+            return drafts
 
     def handle_tool_calls(
         self, message: ChatCompletionMessage,
@@ -156,6 +173,14 @@ class ChatSession:
                     result = "Sorry, the tool proccessor is currently unavailable now. Please report to the user."
                     Logger.warning(f"[TOOLBOX] {result}")
                 histories.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                try:
+                    data = json.loads(result)
+                except (TypeError, json.JSONDecodeError):
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                self.__tool_feedback.append({'name': name, 'ok': succeeded and data.get('ok', True),
+                                             'error': data.get('error', result)})
             
             tool_executed = True
         
@@ -163,9 +188,17 @@ class ChatSession:
     
     def _build_messages(
         self,
-        histories: list[ChatCompletionMessageParam]
+        histories: list[ChatCompletionMessageParam],
+        *,
+        turn_time: datetime | None = None,
     ) -> list[ChatCompletionMessageParam]:
-        messages = histories.copy()
+        # Trim complete user turns, preserving tool-call/result pairs within each turn.
+        user_starts = [i for i, m in enumerate(histories) if m.get('role') == 'user']
+        if len(user_starts) > 20:
+            cut = user_starts[-20]
+            messages = [m for m in histories[:user_starts[0]] if m.get('role') == 'system'] + histories[cut:]
+        else:
+            messages = histories.copy()
 
         # Dynamically inject domain state from external provider
         if self.__state_provider and self.__user_id:
@@ -184,6 +217,33 @@ class ChatSession:
                 )
                 messages.insert(insert_at, state_message)
 
+        # Supply a fresh clock for each user turn, without persisting it in history.
+        # Keep the same reference across tool rounds if a turn crosses midnight.
+        local_time = (turn_time or datetime.now(timezone.utc)).astimezone(
+            timezone(timedelta(hours=8))
+        )
+        clock_message: ChatCompletionMessageParam = {
+            "role": "system",
+            "content": (
+                "Authoritative runtime clock for this user turn.\n"
+                "Timezone: Asia/Taipei (UTC+08:00).\n"
+                f"Current local datetime: {local_time.isoformat(timespec='seconds')}\n"
+                f"Today: {local_time.date().isoformat()}\n"
+                f"Tomorrow: {(local_time + timedelta(days=1)).date().isoformat()}\n"
+                "Resolve relative dates such as 今天/明天/後天 using this clock, "
+                "not dates in examples, training data, or older conversation history. "
+                "For user times without a timezone, use Taiwan time. "
+                "Send dates to tools as ISO 8601 timestamps including the timezone. "
+                "Preserve explicitly specified dates; ask for clarification if ambiguous. "
+                "If a tool rejects a past deadline, recheck the requested date against "
+                "this clock. Do not claim the task was created unless the tool succeeded."
+            ),
+        }
+        insert_at = next(
+            (i for i, message in enumerate(messages) if message.get("role") != "system"),
+            len(messages),
+        )
+        messages.insert(insert_at, clock_message)
         return messages
     
     async def send_chat(self, prompt: str, new_user_name: str | None = None) -> str | None:
@@ -199,6 +259,10 @@ class ChatSession:
         return await self.run_blocking(self.send_chat_sync, prompt, new_user_name)
     
     def send_chat_sync(self, prompt: str, new_user_name: str | None = None) -> str | None:
+        with self.__lock:
+            return self._send_chat_sync(prompt, new_user_name)
+
+    def _send_chat_sync(self, prompt: str, new_user_name: str | None = None) -> str | None:
         """Engage chat with the AI in a continuous chat session
 
         Args:
@@ -215,6 +279,11 @@ class ChatSession:
         # Make a copy of the histories when prompting
         histories = self.__histories.copy()
         histories.append({"role": "user", "content": prompt})
+        turn_time = datetime.now(timezone.utc)
+        self.__turn_time = turn_time
+        self.__current_prompt = prompt
+        self.__pending_drafts = []
+        self.__tool_feedback = []
         
         # Per-call undo stack populated lazily as tools are invoked
         undo_stack: list[UndoRecord] = []
@@ -231,7 +300,7 @@ class ChatSession:
             for _ in range(max_tool_rounds + 1):
                 response = self.__client.chat.completions.create(
                     model=self.__model_name,
-                    messages=self._build_messages(histories),
+                    messages=self._build_messages(histories, turn_time=turn_time),
                     temperature=0.3,
                     max_tokens=2048,
                     extra_body={"chat_template_kwargs": {"enable_thinking": False}},
@@ -255,7 +324,7 @@ class ChatSession:
                     return None
                 
                 # Collect content even when tool_calls exist
-                if response_message.content:
+                if response_message.content and not response_message.tool_calls:
                     response_contents.append(response_message.content)
                 
                 # Handle tool calls
@@ -270,6 +339,13 @@ class ChatSession:
                 self.__histories = histories.copy()
                 del histories
                 
+                if self.__pending_drafts:
+                    return '已整理好草稿，請查看下方卡片並確認。確認前尚未變更任務、庫存或帳款。'
+                if self.__confirm_writes:
+                    from src.agent.action_drafts import TOOL_OPERATIONS
+                    failed_writes = [f for f in self.__tool_feedback if f['name'] in TOOL_OPERATIONS and not f['ok']]
+                    if failed_writes:
+                        return '這次操作尚未完成：' + str(failed_writes[-1]['error'])[:1200]
                 return "\n".join(response_contents) or ""
             
             raise RuntimeError("Maximum tool calling rounds exceeded")
@@ -294,3 +370,4 @@ class ChatSession:
 
 if __name__ == "__main__":
     chat = ChatSession(client=None, model_name="classroom-llm", user_name="Test")
+
