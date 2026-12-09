@@ -287,7 +287,8 @@ class BotEngine(commands.Bot):
             await send_error_ctx(ctx, str(error))
             Logger.info("CommandError handled: Command not found")
         elif isinstance(error, commands.MissingRequiredArgument):
-            await send_error_ctx("Some arguments missing")
+            await send_error_ctx(ctx, "Some arguments missing")
+            await send_error_ctx(ctx, str(error))
             Logger.info("CommandError handled: Missing required arguments")
         else:
             Logger.warning(type(error))
