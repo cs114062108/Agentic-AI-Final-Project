@@ -3,11 +3,16 @@ from __future__ import annotations
 
 import discord
 from discord import app_commands
+from discord.ext import commands
 
 from src.life_store import LifeError
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from src.core.bot_engine import BotEngine
 
-async def manager_allowed(bot, manager, interaction):
+
+async def manager_allowed(bot: BotEngine, manager, interaction: discord.Interaction):
     if not manager.in_household(interaction.guild_id):
         return False
     if interaction.user.guild_permissions.manage_guild:
@@ -15,12 +20,11 @@ async def manager_allowed(bot, manager, interaction):
     return await bot.is_owner(interaction.user)
 
 
-async def require_manager(bot, manager, interaction):
+async def require_manager(bot: BotEngine, manager, interaction: discord.Inter):
     if not await manager_allowed(bot, manager, interaction):
         raise LifeError('僅家庭伺服器中具備「管理伺服器」權限者或 Bot 擁有者可以操作。')
 
-
-async def check_channel(bot, manager, guild, channel):
+async def check_channel(bot: BotEngine, manager, guild: discord.Guild, channel):
     if not manager.in_household(guild.id) or not isinstance(channel, discord.TextChannel):
         raise LifeError('請選擇家庭伺服器內的文字頻道。')
     if channel.guild.id != guild.id:
@@ -35,9 +39,10 @@ async def check_channel(bot, manager, guild, channel):
 
 
 class HouseholdCommandTree(app_commands.CommandTree):
-    async def interaction_check(self, interaction):
+    async def interaction_check(self, interaction: discord.Interaction):
         from src.core.services import family_manager
-        allowed = family_manager.in_household(interaction.guild_id)
+        in_dm = (interaction.guild is None)
+        allowed = family_manager.in_household(interaction.guild_id) or in_dm
         name = (interaction.data or {}).get('name', '')
         data_commands = {
             'check_groceries', 'add_grocery', 'delete_grocery', 'save_groceries',

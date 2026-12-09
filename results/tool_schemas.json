@@ -3,17 +3,56 @@
     {
       "type": "function",
       "function": {
-        "name": "get_current_weather",
-        "description": "Retrieve current weather for a city via the real Open-Meteo API.",
+        "name": "read_all_groceries",
+        "description": "Call this tool to read all the groceries recorded.\nIt is recommended to call this tool before you record item using `record_groceries` if neccessary.\nYou can report the unit of an item or the last person who updated an item.\n\nArgs:\n    This tool does not have any required arguments\n\nReturns:\n    out (str):\n    A jsonfied result to tell you all the grocery items recorded.\n    Now you may also get the unit of an item or the last person who updated an item.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "record_groceries",
+        "description": "Call this tool when the user want to record the amount to add or memove of a grocery item.\nGiven that items may be added by other members or by manually,\nit is recommended to call `read_all_groceries` to confirm the items recorded recently, \nso you don't append a second item that means the same thing.\n\nArgs:\n    item_name (str): The name of the grocery item, preserve the name and language explicitly provided by the user\n    amount (int): The amout of the grocery item, it can be a negative number, but it must be an integer\n    user_name (Optional[str]): The name or role of the user who is making the last change to the item. If role and name both exists, prefer role over name.\n    unit (Optional[str]): The unit of the item. You can pass in an empty string if there is not specific unit. Passing this argument will overide the original unit.\n\nReturns:\n    out (str):\n    The function will tell you the result. \n    Make sure to report the result to the user and alert if something went wrong.",
         "parameters": {
           "type": "object",
           "properties": {
-            "city": {
+            "item_name": {
+              "type": "string"
+            },
+            "amount": {
+              "type": "integer"
+            },
+            "unit": {
               "type": "string"
             }
           },
           "required": [
-            "city"
+            "item_name",
+            "amount"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "delete_grocery_item",
+        "description": "Call this tool only if the user wants delete a grocery item from the data entirely. \nFor quantity changes, use record_groceries instead.\n\nArgs:\n    item_name (str): The name of the grocery item\n    user_name (str): The name or role of the user who is making the last change to the item. If role and name both exists, prefer role over name.\n\nReturns:\n    out (str):\n    The function will tell you the result.\n    Make sure to report the result to the user and alert if something went wrong.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "item_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item_name"
           ],
           "additionalProperties": false
         }
@@ -483,56 +522,17 @@
     {
       "type": "function",
       "function": {
-        "name": "read_all_groceries",
-        "description": "Call this tool to read all the groceries recorded.\nIt is recommended to call this tool before you record item using `record_groceries` if neccessary.\nYou can report the unit of an item or the last person who updated an item.\n\nArgs:\n    This tool does not have any required arguments\n\nReturns:\n    out (str):\n    A jsonfied result to tell you all the grocery items recorded.\n    Now you may also get the unit of an item or the last person who updated an item.",
-        "parameters": {
-          "type": "object",
-          "properties": {},
-          "required": [],
-          "additionalProperties": false
-        }
-      }
-    },
-    {
-      "type": "function",
-      "function": {
-        "name": "record_groceries",
-        "description": "Call this tool when the user want to record the amount to add or memove of a grocery item.\nGiven that items may be added by other members or by manually,\nit is recommended to call `read_all_groceries` to confirm the items recorded recently, \nso you don't append a second item that means the same thing.\n\nArgs:\n    item_name (str): The name of the grocery item, preserve the name and language explicitly provided by the user\n    amount (int): The amout of the grocery item, it can be a negative number, but it must be an integer\n    user_name (Optional[str]): The name or role of the user who is making the last change to the item. If role and name both exists, prefer role over name.\n    unit (Optional[str]): The unit of the item. You can pass in an empty string if there is not specific unit. Passing this argument will overide the original unit.\n\nReturns:\n    out (str):\n    The function will tell you the result. \n    Make sure to report the result to the user and alert if something went wrong.",
+        "name": "get_current_weather",
+        "description": "Retrieve current weather for a city via the real Open-Meteo API.",
         "parameters": {
           "type": "object",
           "properties": {
-            "item_name": {
-              "type": "string"
-            },
-            "amount": {
-              "type": "integer"
-            },
-            "unit": {
+            "city": {
               "type": "string"
             }
           },
           "required": [
-            "item_name",
-            "amount"
-          ],
-          "additionalProperties": false
-        }
-      }
-    },
-    {
-      "type": "function",
-      "function": {
-        "name": "delete_grocery_item",
-        "description": "Call this tool only if the user wants delete a grocery item from the data entirely. \nFor quantity changes, use record_groceries instead.\n\nArgs:\n    item_name (str): The name of the grocery item\n    user_name (str): The name or role of the user who is making the last change to the item. If role and name both exists, prefer role over name.\n\nReturns:\n    out (str):\n    The function will tell you the result.\n    Make sure to report the result to the user and alert if something went wrong.",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "item_name": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "item_name"
+            "city"
           ],
           "additionalProperties": false
         }
@@ -540,7 +540,13 @@
     }
   ],
   "prefills": {
-    "get_current_weather": null,
+    "read_all_groceries": null,
+    "record_groceries": [
+      "user_name"
+    ],
+    "delete_grocery_item": [
+      "user_name"
+    ],
     "life_create_task": [
       "user_id"
     ],
@@ -604,16 +610,12 @@
     "life_void_expense": [
       "user_id"
     ],
-    "read_all_groceries": null,
-    "record_groceries": [
-      "user_name"
-    ],
-    "delete_grocery_item": [
-      "user_name"
-    ]
+    "get_current_weather": null
   },
   "has_restorer": {
-    "get_current_weather": false,
+    "read_all_groceries": false,
+    "record_groceries": false,
+    "delete_grocery_item": false,
     "life_create_task": false,
     "life_list_tasks": false,
     "life_task_action": false,
@@ -635,8 +637,6 @@
     "life_templates": false,
     "life_use_template": false,
     "life_void_expense": false,
-    "read_all_groceries": false,
-    "record_groceries": false,
-    "delete_grocery_item": false
+    "get_current_weather": false
   }
 }

@@ -116,7 +116,7 @@ class FamilyManager():
             self.load_in_all_notes_from_spread(),
         )
 
-    def in_household(self, guild_id):
+    def in_household(self, guild_id: int | None):
         return guild_id is not None and int(guild_id) == self.household_guild_id
 
     def refresh_family_settings(self):

@@ -103,6 +103,6 @@ def delete_grocery_item(item_name: str, user_name: str) -> str:
 def setup(engine: ExtensionEngine[ToolType]):
     engine.add_cog(cog)
 
-
+# -- Show --
 if __name__ == "__main__":
     cog.show()
