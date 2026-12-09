@@ -22,7 +22,7 @@ def store():
     return manager().life_store
 
 
-async def permitted(bot, interaction, *, admin=False):
+async def permitted(bot, interaction: discord.Interaction, *, admin=False):
     from src.family_access import require_manager
     m = manager()
     if admin:
@@ -31,7 +31,7 @@ async def permitted(bot, interaction, *, admin=False):
         raise LifeError('請在家庭伺服器以已登記成員身分操作；可請管理者從家庭設定新增你。')
 
 
-async def send(interaction, content=None, *, embed=None, view=None):
+async def send(interaction: discord.Interaction, content=None, *, embed=None, view=None):
     if isinstance(content, str):
         content = content[:1900]
     options = {'ephemeral': True, 'allowed_mentions': discord.AllowedMentions.none()}
@@ -45,7 +45,7 @@ async def send(interaction, content=None, *, embed=None, view=None):
     return await interaction.original_response()
 
 
-async def failure(interaction, error):
+async def failure(interaction: discord.Interaction, error):
     if isinstance(error, (LifeError, ValueError)):
         await send(interaction, str(error))
     else:

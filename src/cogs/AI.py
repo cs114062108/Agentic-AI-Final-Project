@@ -167,7 +167,8 @@ class AICog(commands.Cog):
     #@helper.family_member_only
     @app_commands.command(name="get_chat_history", description="Get chat history with Gemini AI as a file or text")
     @app_commands.describe(user="Target user to view history for", 
-                           export_format="Choose export format: Readable Markdown text or JSON data")
+                           export_format="Choose export format: Readable Markdown text or JSON data",
+                           show_others="Wheter you want to show others or not")
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     @helper.maybe_guilds
     async def get_chat_history(self, interaction: discord.Interaction, 

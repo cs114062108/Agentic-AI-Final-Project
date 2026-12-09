@@ -70,9 +70,9 @@ class FamilyCog(commands.Cog):
         Logger.info("[Grocery Task] Ready for grocery task!")
     
     # Compatibility shortcuts; the primary interface lives in /life.
-    async def allowed(self, interaction):
+    async def allowed(self, interaction: discord.Interaction, ephemeral: bool = True) -> bool:
         from src.life_ui import permitted, failure
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=ephemeral)
         try:
             await permitted(self.bot, interaction)
             return True
@@ -80,6 +80,35 @@ class FamilyCog(commands.Cog):
             await failure(interaction, error)
             return False
 
+    @helper.family_member_only
+    @app_commands.command(name="member_role_name_map", description="Get the mapping of member display names and roles")
+    @app_commands.describe(show_others="Wheter you want to show others or not")
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @helper.maybe_guilds
+    async def get_member_name_role_map(self, interaction: discord.Interaction,
+                                       show_others: Literal["True", "False"] = "False"):
+        in_guild = interaction.guild is not None
+        ephemeral = in_guild and not(show_others == "True")
+        if not await self.allowed(interaction, ephemeral=ephemeral):
+            return
+
+        # Check owner or family member
+        requester = interaction.user
+        requester_member_dat = family_manager.get_member_data_by_id(requester.id)
+        requester_role = requester_member_dat.get("role") or "Owner"
+        
+        # Get the member role name map
+        member_role_name_map = family_manager.get_role_display_name_map()
+        map_str = json.dumps(member_role_name_map, indent=2, ensure_ascii=False)
+        output_text = f"{requester.mention}, member **{requester_role}** of the family, here is the family role display name map:"
+        output_text += f"\n\n* **Display name map:**"
+        output_text += f"\n```json\n{map_str}\n```"
+        datas = [{'id': str(x['id']), 'name': str(x.get('alias') or x.get('role') or x.get('display_name') or x.get('name'))} for x in family_manager.family_member_datas]
+        datas_text = json.dumps(datas, indent=2, ensure_ascii=False)
+        output_text += f"\n\n* **Member datas:**"
+        output_text += f"\n```json\n{datas_text}\n```"
+        await interaction.followup.send(output_text)
+    
     async def item_name_auto_complete(self, interaction: discord.Interaction, current: str):
         if not family_manager.in_household(interaction.guild_id) or not family_manager.check_member(interaction.user):
             return []

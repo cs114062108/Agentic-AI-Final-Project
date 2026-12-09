@@ -14,7 +14,7 @@ from src.life_store import LifeError
 from src.utils import Logger
 
 
-async def send_private(interaction, content=None, *, embed=None, view=None):
+async def send_private(interaction: discord.Interaction, content=None, *, embed=None, view=None):
     options = {'ephemeral': True, 'allowed_mentions': discord.AllowedMentions.none()}
     if embed is not None:
         options['embed'] = embed
@@ -28,7 +28,11 @@ async def send_private(interaction, content=None, *, embed=None, view=None):
 
 class ConfirmChange(discord.ui.View):
     """Recheck actor, live permissions and persisted revision on every confirmation."""
-    def __init__(self, bot, manager, requester_id, apply):
+    bot: commands.Bot
+    requester_id: str
+    message: discord.Message | None
+    
+    def __init__(self, bot: commands.Bot, manager, requester_id: str, apply):
         super().__init__(timeout=120)
         self.bot = bot
         self.manager = manager
@@ -38,7 +42,7 @@ class ConfirmChange(discord.ui.View):
         self._lock = asyncio.Lock()
         self._completed = False
 
-    async def interaction_check(self, interaction):
+    async def interaction_check(self, interaction: discord.Interaction):
         if interaction.user.id != self.requester_id:
             await send_private(interaction, '只有發起這次操作的人可以確認或取消。')
             return False
@@ -96,26 +100,28 @@ class ConfirmChange(discord.ui.View):
 
 
 class FamilyAdminCog(commands.GroupCog, group_name='family', group_description='共同生活設定與管理'):
-    def __init__(self, bot):
+    bot: commands.Bot
+    
+    def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.manager = family_manager
         self.store = family_manager.life_store
 
-    async def begin(self, interaction):
+    async def begin(self, interaction: discord.Interaction):
         await require_manager(self.bot, self.manager, interaction)
         await interaction.response.defer(ephemeral=True)
 
-    async def channel(self, interaction, channel):
+    async def channel(self, interaction: discord.Interaction, channel):
         return await check_channel(self.bot, self.manager, interaction.guild, channel)
 
     async def commit(self, operation, *args):
         return await self.manager.commit_family_change(operation, *args)
 
-    async def ask(self, interaction, message, apply):
+    async def ask(self, interaction: discord.Interaction, message: discord.Message, apply):
         view = ConfirmChange(self.bot, self.manager, interaction.user.id, apply)
         view.message = await send_private(interaction, message, view=view)
 
-    async def cog_app_command_error(self, interaction, error):
+    async def cog_app_command_error(self, interaction: discord.Interaction, error):
         interaction.extras['family_error_handled'] = True
         original = getattr(error, 'original', error)
         if isinstance(original, (LifeError, ValueError)):
@@ -312,5 +318,5 @@ class FamilyAdminCog(commands.GroupCog, group_name='family', group_description='
         await send_private(interaction, embed=embed)
 
 
-async def setup(bot):
+async def setup(bot: commands.Bot):
     await bot.add_cog(FamilyAdminCog(bot))
