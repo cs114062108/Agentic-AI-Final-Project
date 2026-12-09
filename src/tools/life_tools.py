@@ -49,7 +49,7 @@ def life_expense(user_id:str,title:str,amount:float,member_ids:list[str],task_id
 @cog.tool(prefills=['user_id'])
 def life_members(user_id:str)->str:
     """List registered household member IDs and display names for splitting/coordination."""
-    return run(user_id,lambda:[{'id':str(x['id']),'name':str(x.get('display_name') or x.get('name'))} for x in family_manager.family_member_datas])
+    return run(user_id,lambda:[{'id':str(x['id']),'name':str(x.get('alias') or x.get('role') or x.get('display_name') or x.get('name'))} for x in family_manager.family_member_datas])
 @cog.tool(prefills=['user_id'])
 def life_expenses(user_id:str)->str:
     """List shared expense IDs and settlement status."""

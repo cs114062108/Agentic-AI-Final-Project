@@ -59,9 +59,9 @@ class Help(commands.Cog):
         if not self.all_commands:
             if not IS_CLOUD:
                 #all_commands = self.bot.tree.get_commands(guild=GUILD)
-                self.all_commands = self.bot.tree.get_commands()
+                self.all_commands = [command for command in self.bot.tree.walk_commands() if not isinstance(command, Group)]
             else:
-                self.all_commands = self.bot.tree.get_commands()
+                self.all_commands = [command for command in self.bot.tree.walk_commands() if not isinstance(command, Group)]
         
         # 2. Create a dictionary to store the categorized commands: {Cog name: [command list]}
         categories: dict[str, list[str]] = {}
@@ -85,21 +85,22 @@ class Help(commands.Cog):
                 cog_name = cog_name.replace("Cog", "").replace("cog", "")
             
             # Try comparing IDs from the cache
-            cmd_id = self.cmd_ids.get(cmd.name)
+            cmd_id = self.cmd_ids.get(cmd.qualified_name.split()[0])
+            display_name = cmd.qualified_name
             
             # Formatted link syntax: </name:id>
             if cmd_id:
                 # ID found successfully, displayed as a blue link
-                cmd_mention = f"</{cmd.name}:{cmd_id}>"
+                cmd_mention = f"</{display_name}:{cmd_id}>"
             else:
                 # ID not found (maybe it was just synced and hasn't been captured yet), showing as a regular code block.
-                cmd_mention = f"`/{cmd.name}`"
+                cmd_mention = f"`/{display_name}`"
                 Logger.info(f"Failed to get ID of command {cmd.name}")
             
             if hasattr(cmd, "description"):
                 cmd_entry = f"{cmd_mention}: {cmd.description}"
             else: # No description, may be context menu
-                cmd_mention = f"`/{cmd.name}`"
+                cmd_mention = f"`/{display_name}`"
                 cmd_entry = f"{cmd_mention}: (no description available)"
 
             if cog_name not in categories:

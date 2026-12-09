@@ -4,12 +4,23 @@ All mutations are serialized SQLite transactions; external notifications are sep
 from __future__ import annotations
 import json, sqlite3, os, uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from decimal import Decimal, InvalidOperation
 
 TZ = timezone(timedelta(hours=8))
 class LifeError(ValueError): pass
+
+_tool_actor = ContextVar('lifetogether_tool_actor', default=None)
+
+@contextmanager
+def tool_actor_context(actor):
+    token = _tool_actor.set(actor)
+    try:
+        yield
+    finally:
+        _tool_actor.reset(token)
 
 def now(): return datetime.now(timezone.utc)
 def iso(t): return t.astimezone(timezone.utc).isoformat()
@@ -44,6 +55,9 @@ class LifeStore:
             c.commit(); c.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
             row=c.execute('SELECT data FROM household WHERE id=1').fetchone()
             d=json.loads(row[0]) if row else {'stock':{},'stock_version':0,'seeded':False,'tasks':{},'trips':{},'availability':{},'expenses':{},'foods':{},'thresholds':{},'reminders':{},'audit':[]}
+            actor = _tool_actor.get()
+            if actor is not None:
+                self._require_active_actor(d, actor)
             if write:
                 yield d
                 c.execute('INSERT INTO household VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',(json.dumps(d,ensure_ascii=False),))
@@ -96,6 +110,7 @@ class LifeStore:
         if kind=='shopping': item=text(item,'品項');positive(quantity)
         if not isinstance(effort,int) or isinstance(effort,bool) or not 1<=effort<=5:raise LifeError('工作量須為 1–5')
         with self.state(True) as d:
+            self._require_active_actor(d, actor)
             if kind=='shopping' and any(t['kind']=='shopping' and t['status'] in ('OPEN','CLAIMED') and key(t['item'])==key(item) for t in d['tasks'].values()):raise LifeError('此品項已有未完成採買任務，請先查看清單')
             t={'id':uid(),'title':title,'kind':kind,'place':place.strip(),'due':iso(parse_time(due)) if due else '', 'item':item,'quantity':quantity if kind=='shopping' else 0,'unit':unit,'effort':effort,'status':'OPEN','owner':str(actor),'assignee':'','created':iso(now()),'completed':'','revision':0}
             d['tasks'][t['id']]=t;self.log(d,actor,'task_create',t['id']);return t
@@ -108,6 +123,7 @@ class LifeStore:
     def transition(self,actor,id,action):
         actor=str(actor)
         with self.state(True) as d:
+            self._require_active_actor(d, actor)
             t=self._task(d,id);s=t['status']
             if action=='claim':
                 if s=='CLAIMED' and t['assignee']==actor:return t
@@ -131,13 +147,16 @@ class LifeStore:
         ps=[key(p) for p in places];end=parse_time(until)
         if end<=now():raise LifeError('行程結束時間必須在未來')
         with self.state(True) as d:
+            self._require_active_actor(d, actor)
             d['trips'][str(actor)]={'places':ps,'until':iso(end)}
             matches=[t for t in d['tasks'].values() if t['status']=='OPEN' and t['place'] and key(t['place']) in ps and (not t['due'] or end<=parse_time(t['due']))]
             return sorted(matches,key=lambda t:(t['due'] or '9999',t['created']))[:max(1,min(limit,10))]
     def availability(self,actor,until,max_effort=3):
         end=parse_time(until)
         if end<=now() or not isinstance(max_effort,int) or not 1<=max_effort<=5:raise LifeError('請提供未來時間及 1–5 工作量')
-        with self.state(True) as d:d['availability'][str(actor)]={'until':iso(end),'effort':max_effort}
+        with self.state(True) as d:
+            self._require_active_actor(d, actor)
+            d['availability'][str(actor)]={'until':iso(end),'effort':max_effort}
     def fair_candidates(self,id,members):
         with self.state() as d:
             t=self._task(d,id)
@@ -154,6 +173,9 @@ class LifeStore:
         total=cents(amount);actor=str(actor);ids=sorted(set(map(str,members)))
         if actor not in ids or not ids:raise LifeError('分攤者須包含付款人')
         with self.state(True) as d:
+            self._require_active_actor(d, actor)
+            if d.get('family') and not all(d['family']['members'].get(u, {}).get('active', False) for u in ids):
+                raise LifeError('分攤對象包含已移除或未登記的成員。')
             if task_id:
                 t=self._task(d,task_id)
                 if t['status']!='DONE' or t['assignee']!=actor:raise LifeError('只能對本人已完成任務登記支出')
@@ -173,6 +195,7 @@ class LifeStore:
             return b
     def settle(self,actor,id,debtor):
         with self.state(True) as d:
+            self._require_active_actor(d, actor)
             e=d['expenses'].get(id)
             if not e or e['payer']!=str(actor) or debtor not in e['shares'] or debtor==str(actor):raise LifeError('僅付款者可確認已收到指定分攤款')
             if debtor not in e['settled']:e['settled'].append(debtor);self.log(d,actor,'settle',id)
@@ -194,10 +217,12 @@ class LifeStore:
         positive(quantity);exp=parse_time(expires)
         if exp<=now():raise LifeError('請勿登記已過期食材')
         with self.state(True) as d:
+            self._require_active_actor(d, actor)
             f={'id':uid(),'item':text(item),'quantity':quantity,'unit':unit,'expires':iso(exp),'owner':str(actor)};d['foods'][f['id']]=f;self.log(d,actor,'food_add',f['id']);return f
     def consume_food(self,actor,id,quantity):
         positive(quantity)
         with self.state(True) as d:
+            self._require_active_actor(d, actor)
             f=d['foods'].get(id)
             if not f or f['quantity']<quantity:raise LifeError('食材批次不存在或數量不足')
             f['quantity']-=quantity;self.log(d,actor,'food_remove',id);return f
@@ -220,3 +245,239 @@ class LifeStore:
     def mark_reminder(self,k):
         with self.state(True) as d:
             d['reminders'][k]=iso(now());d['reminders']={x:v for x,v in d['reminders'].items() if parse_time(v)>now()-timedelta(days=30)}
+
+    # Management shares the existing transaction and database with life data.
+    def family_snapshot(self):
+        with self.state() as state:
+            return state.get('family')
+
+    def initialize_family(self, guild_id, members, channel_id=None, reminder_channel_id=None):
+        guild_id = str(int(guild_id))
+        with self.state(True) as state:
+            if state.get('family') is not None:
+                self._family(state, guild_id)
+                return state['family']
+            imported = {}
+            for member in members:
+                member_id = str(int(member['id']))
+                if member_id in imported:
+                    continue
+                alias = str(member.get('alias') or member.get('role') or member.get('display_name') or member['name'])
+                imported[member_id] = {
+                    **member, 'id': member_id, 'alias': alias, 'active': True,
+                }
+            family = {
+                'guild_id': guild_id, 'members': imported, 'revision': 0,
+                'chat_channel_id': str(channel_id) if channel_id else None,
+                'reminders': {
+                    'enabled': bool(reminder_channel_id),
+                    'channel_id': str(reminder_channel_id) if reminder_channel_id else None,
+                    'quiet_start': '', 'quiet_end': '', 'timezone': 'Asia/Taipei',
+                },
+                'history': [],
+            }
+            state['family'] = family
+            self._family_log(family, 'system', 'family.import', {'members': len(imported)})
+            return family
+
+    def _family(self, state, guild_id, expected_revision=None):
+        family = state.get('family')
+        if family is None or family['guild_id'] != str(guild_id):
+            raise LifeError('此伺服器無法存取這份家庭資料。')
+        if expected_revision is not None and family['revision'] != expected_revision:
+            raise LifeError('設定已被其他操作更新，請重新執行指令並確認。')
+        return family
+
+    @staticmethod
+    def _family_log(family, actor, action, details):
+        family['revision'] += 1
+        family['history'].append({
+            'at': iso(now()), 'actor': str(actor), 'action': action,
+            'details': details, 'revision': family['revision'],
+        })
+
+    @staticmethod
+    def _check_alias(family, member_id, alias):
+        alias = text(alias, '成員稱呼', 80)
+        for other_id, member in family['members'].items():
+            if other_id != str(member_id) and member['active'] and member['alias'].casefold() == alias.casefold():
+                raise LifeError('這個稱呼已由另一位成員使用，請選擇不同稱呼。')
+        return alias
+
+    def setup_family(self, guild_id, actor, member, channel_id, expected_revision=None):
+        member_id = str(member['id'])
+        if str(actor) != member_id:
+            raise LifeError('初始化只能登記操作者本人。')
+        with self.state(True) as state:
+            family = self._family(state, guild_id, expected_revision)
+            existing = family['members'].get(member_id)
+            if not existing or not existing['active']:
+                alias = self._check_alias(family, member_id, member['alias'])
+                family['members'][member_id] = {
+                    **member, 'id': member_id, 'alias': alias, 'active': True,
+                    'joined_time': (existing or {}).get('joined_time') or iso(now()),
+                }
+                self._family_log(family, actor, 'family.add', {'id': member_id, 'alias': alias})
+            channel_id = str(int(channel_id))
+            if family['chat_channel_id'] != channel_id:
+                old = family['chat_channel_id']
+                family['chat_channel_id'] = channel_id
+                self._family_log(family, actor, 'family.setup', {'before': old, 'after': channel_id})
+            return family
+
+    def add_family_member(self, guild_id, actor, member):
+        with self.state(True) as state:
+            family = self._family(state, guild_id)
+            member_id = str(member['id'])
+            alias = self._check_alias(family, member_id, member['alias'])
+            existing = family['members'].get(member_id)
+            if existing and existing['active']:
+                raise LifeError('這位成員已登記，修改稱呼請使用 /family rename。')
+            family['members'][member_id] = {
+                **member, 'id': member_id, 'alias': alias, 'active': True,
+                'joined_time': (existing or {}).get('joined_time') or iso(now()),
+            }
+            self._family_log(family, actor, 'family.add', {'id': member_id, 'alias': alias})
+            return family
+
+    def rename_family_member(self, guild_id, actor, member_id, alias):
+        with self.state(True) as state:
+            family = self._family(state, guild_id)
+            member_id = str(member_id)
+            member = family['members'].get(member_id)
+            if not member or not member['active']:
+                raise LifeError('這位使用者尚未登記為有效成員。')
+            alias = self._check_alias(family, member_id, alias)
+            if member['alias'] != alias:
+                before = member['alias']
+                member['alias'] = alias
+                self._family_log(family, actor, 'family.rename', {'id': member_id, 'before': before, 'after': alias})
+            return family
+
+    @staticmethod
+    def _removal_blockers(state, member_id):
+        tasks = [task['id'] for task in state['tasks'].values()
+                 if task['status'] == 'CLAIMED' and task['assignee'] == member_id]
+        expenses = []
+        for expense in state['expenses'].values():
+            unpaid = [debtor for debtor, share in expense['shares'].items()
+                      if share > 0 and debtor != expense['payer'] and debtor not in expense['settled']]
+            if unpaid and (expense['payer'] == member_id or member_id in unpaid):
+                expenses.append(expense['id'])
+        return {'tasks': tasks, 'expenses': expenses}
+
+    def member_removal_blockers(self, member_id):
+        with self.state() as state:
+            return self._removal_blockers(state, str(member_id))
+
+    def remove_family_member(self, guild_id, actor, member_id, expected_revision=None):
+        member_id = str(member_id)
+        with self.state(True) as state:
+            family = self._family(state, guild_id, expected_revision)
+            member = family['members'].get(member_id)
+            if not member or not member['active']:
+                raise LifeError('這位使用者已經沒有使用資格。')
+            blockers = self._removal_blockers(state, member_id)
+            if blockers['tasks'] or blockers['expenses']:
+                raise LifeError('請先釋出或完成認領中的任務，並結清涉及此成員的款項。')
+            member['active'] = False
+            self._family_log(family, actor, 'family.remove', {'id': member_id, 'alias': member['alias']})
+            return family
+
+    def change_family_channel(self, guild_id, actor, channel_id, expected_revision=None):
+        with self.state(True) as state:
+            family = self._family(state, guild_id, expected_revision)
+            channel_id = str(int(channel_id))
+            if family['chat_channel_id'] != channel_id:
+                before = family['chat_channel_id']
+                family['chat_channel_id'] = channel_id
+                self._family_log(family, actor, 'family.channel', {'before': before, 'after': channel_id})
+            return family
+
+    @staticmethod
+    def validate_quiet_hours(start, end):
+        if not start and not end:
+            return
+        for value in (start, end):
+            if not isinstance(value, str) or len(value) != 5:
+                raise LifeError('安靜時段請同時提供 HH:MM 起訖，或將兩者填 off 清除。')
+            try:
+                datetime.strptime(value, '%H:%M')
+            except ValueError:
+                raise LifeError('安靜時段格式必須為 HH:MM。')
+        if start == end:
+            raise LifeError('安靜時段起訖不可相同。')
+
+    def configure_reminders(self, guild_id, actor, changes, expected_revision=None):
+        if not set(changes) <= {'enabled', 'channel_id', 'quiet_start', 'quiet_end'}:
+            raise LifeError('未知的提醒設定。')
+        with self.state(True) as state:
+            family = self._family(state, guild_id, expected_revision)
+            before = family['reminders'].copy()
+            updated = {**before, **changes}
+            if not isinstance(updated['enabled'], bool):
+                raise LifeError('提醒開關必須為布林值。')
+            if updated['channel_id'] is not None:
+                updated['channel_id'] = str(int(updated['channel_id']))
+            if updated['enabled'] and not updated['channel_id']:
+                raise LifeError('開啟提醒前請先指定提醒頻道。')
+            self.validate_quiet_hours(updated['quiet_start'], updated['quiet_end'])
+            if updated != before:
+                family['reminders'] = updated
+                self._family_log(family, actor, 'family.reminders', {'before': before, 'after': updated})
+            return family
+
+    def reminder_delivery_settings(self, at=None):
+        family = self.family_snapshot()
+        if family is None:
+            return None
+        settings = family['reminders']
+        if not settings['enabled'] or not settings['channel_id']:
+            return None
+        start, end = settings['quiet_start'], settings['quiet_end']
+        if start and end:
+            clock = (at or now()).astimezone(TZ).strftime('%H:%M')
+            quiet = start <= clock < end if start < end else clock >= start or clock < end
+            if quiet:
+                return None
+        return {'guild_id': family['guild_id'], **settings}
+
+    def dashboard(self, member_id):
+        member_id = str(member_id)
+        with self.state() as state:
+            self._require_active_actor(state, member_id)
+            low_stock = []
+            for item_key, threshold in state['thresholds'].items():
+                amount = state['stock'].get(item_key, {}).get('amount', 0)
+                if amount < threshold['minimum']:
+                    low_stock.append({**threshold, 'amount': amount})
+            receivable = payable = 0
+            for expense in state['expenses'].values():
+                for debtor, share in expense['shares'].items():
+                    if debtor == expense['payer'] or debtor in expense['settled']:
+                        continue
+                    if expense['payer'] == member_id:
+                        receivable += share
+                    elif debtor == member_id:
+                        payable += share
+            return {
+                'open_tasks': [t for t in state['tasks'].values() if t['status'] == 'OPEN'],
+                'my_tasks': [t for t in state['tasks'].values() if t['status'] == 'CLAIMED' and t['assignee'] == member_id],
+                'low_stock': low_stock,
+                'foods': sorted([f for f in state['foods'].values() if f['quantity'] > 0 and parse_time(f['expires']) <= now() + timedelta(days=3)], key=lambda f: f['expires']),
+                'receivable': receivable, 'payable': payable,
+            }
+
+    @staticmethod
+    def _require_active_actor(state, actor):
+        family = state.get('family')
+        if family is not None and not family['members'].get(str(actor), {}).get('active', False):
+            raise LifeError('僅已登記的有效共同生活成員可以使用。')
+
+    def storage_health(self):
+        with sqlite3.connect(self.path, timeout=5) as connection:
+            healthy = connection.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
+            connection.execute('BEGIN IMMEDIATE')
+            connection.execute('UPDATE household SET data=data WHERE id=1')
+            connection.rollback()
+            return healthy

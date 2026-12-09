@@ -77,6 +77,8 @@ class AICog(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         """Use gemini API directly in chat in some condition"""
+        if message.guild and not family_manager.in_household(message.guild.id):
+            return
         # Not the bot itself
         if message.author == self.bot.user:
             return
@@ -137,7 +139,13 @@ class AICog(commands.Cog):
             import asyncio
             lock = self._life_chat_locks.setdefault(user.id, asyncio.Lock())
             async with lock:
-                response_text = await AgentService.chat_engage(user_id=str(user.id), prompt=prompt, user_name=user.display_name)
+                if not family_manager.check_member(user):
+                    return
+                member = family_manager.get_member_data_by_id(user.id) or {}
+                alias = member.get('alias') or member.get('role') or user.display_name
+                response_text = await AgentService.chat_engage(user_id=str(user.id), prompt=prompt, user_name=alias)
+            if not family_manager.check_member(user):
+                return
             response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
             await message.reply(response_text[:1950], allowed_mentions=discord.AllowedMentions.none())
     
@@ -172,6 +180,10 @@ class AICog(commands.Cog):
             await interaction.followup.send(f"{requester.mention}, you can only export your own chat history.")
             return
         
+        if not is_member:
+            await interaction.followup.send('僅有效家庭成員可查看自己的聊天紀錄。', ephemeral=True)
+            return
+
         # Deal with format
         if export_format == "JSON":
             #chat_history = GeminiAI.export_chat_history(target_user)

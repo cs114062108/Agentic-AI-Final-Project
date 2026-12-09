@@ -16,6 +16,7 @@ from src.utils import loader
 # Helper
 from src.utils import send_error, send_error_ctx
 from src.utils import helper
+from src.life_store import LifeError
 
 # Bot Engine
 from src.core.bot_engine import BotEngine
@@ -217,6 +218,12 @@ async def set_default_color(interaction: discord.Interaction):
 # Slash command error
 @bot.tree.error
 async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if interaction.extras.get('family_error_handled'):
+        return
+    original = getattr(error, 'original', error)
+    if isinstance(original, LifeError):
+        await send_error(interaction, str(original))
+        return
     if isinstance(error, app_commands.MissingPermissions):
         msg_str = f"You need the following permissions: {error.missing_permissions}"
         await send_error(interaction, msg_str)
