@@ -117,8 +117,8 @@ class Help(commands.Cog):
         partial = "part of " if category_filter else ""
         filter_str = f"`{filter}` " if filter != "None" else ""
         embed = discord.Embed(
-            title="📖 Robot Instruction Description Menu",
-            description=f"The following are {partial}all of the currently registered {filter_str}slash commands, the system will update automatically:",
+            title="LifeTogether · 進階指令一覽",
+            description="日常使用請直接開啟 /life，按鈕和表單會帶你完成。以下保留進階指令。",
             color=0x3498db
         )
         bot_user = self.bot.user
@@ -174,7 +174,7 @@ class Help(commands.Cog):
             for cat in cat_list if current.lower() in cat.lower()
         ][:25] # Always slice to 25!
     
-    @app_commands.command(name="help", description="List all app commands [help]")
+    @app_commands.command(name="help", description="生活面板與新手說明；可指定分類查看進階指令")
     @app_commands.describe(category="The category of commands",
                            filter="Filter of commands")
     @app_commands.autocomplete(category=category_autocomplete)
@@ -187,8 +187,14 @@ class Help(commands.Cog):
         If a command ID is in cache, it uses the clickable mention format </name:id>.
         Handles single category length & total embed length limits safely.
         """
+        if category is None and filter == "None":
+            from src.life_ui import open_home, failure
+            try:
+                return await open_home(self.bot, interaction)
+            except Exception as error:
+                return await failure(interaction, error)
         # Acknowledge that a message should be sent later (ignore the default 3 seconds)
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=True)
         categories = await self.get_command_categories(filter)
         
         # Establishing the Embeds
@@ -240,12 +246,12 @@ class Help(commands.Cog):
         for i, emb in enumerate(embeds):
             page_info = f" | Page {i+1}/{total_pages}" if total_pages > 1 else ""
             emb.set_footer(
-                text=f"Requester: {interaction.user.display_name} | Total {count_text} commands{page_info}",
+                text=f"查詢者：{interaction.user.display_name} · 共 {count_text} 個指令{page_info}",
                 icon_url=interaction.user.display_avatar.url
             )
 
         # Send all chunked embeds at once (Discord supports sending up to 10 embeds per message)
-        await interaction.followup.send(embeds=embeds[:10])
+        await interaction.followup.send(embeds=embeds[:10], ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

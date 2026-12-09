@@ -23,7 +23,7 @@ def read_all_groceries() -> str:
         A jsonfied result to tell you all the grocery items recorded.
         Now you may also get the unit of an item or the last person who updated an item.
     """
-    Logger.info("[Check Grocery Tool] The Gemini AI Agent called `read_all_groceries` to confirm")
+    Logger.info("[Check Grocery Tool] The AI Agent called `read_all_groceries` to confirm")
     groceries_dict = family_manager.grocery_dict
     groceries_dict_text = json.dumps(groceries_dict, indent=2, ensure_ascii=False)
     output_text = "All groceries recorded recently:\n"
@@ -38,7 +38,7 @@ def record_groceries(item_name: str, amount: int, user_name: str = "", unit: str
     so you don't append a second item that means the same thing.
     
     Args:
-        item_name (str): The name of the grocery item, prefer English over Mandarin, also prefer singular over plural
+        item_name (str): The name of the grocery item, preserve the name and language explicitly provided by the user
         amount (int): The amout of the grocery item, it can be a negative number, but it must be an integer
         user_name (Optional[str]): The name or role of the user who is making the last change to the item. If role and name both exists, prefer role over name.
         unit (Optional[str]): The unit of the item. You can pass in an empty string if there is not specific unit. Passing this argument will overide the original unit.
@@ -48,6 +48,8 @@ def record_groceries(item_name: str, amount: int, user_name: str = "", unit: str
         The function will tell you the result. 
         Make sure to report the result to the user and alert if something went wrong.
     """
+    from src.life_store import current_tool_actor
+    user_name = current_tool_actor() or user_name
     prev_unit = ""
     prev_item_dat = family_manager.grocery_dict.get(item_name)
     if prev_item_dat:
@@ -84,6 +86,8 @@ def delete_grocery_item(item_name: str, user_name: str) -> str:
         The function will tell you the result.
         Make sure to report the result to the user and alert if something went wrong.
     """
+    from src.life_store import current_tool_actor
+    user_name = current_tool_actor() or user_name
     succeeded, prev_amount = family_manager.delete_item(item_name, user_name=user_name)
     if succeeded:
         result = f"Succeeded! You ({user_name}) have deleted the previous {prev_amount} '{item_name}'!"

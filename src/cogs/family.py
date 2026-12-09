@@ -69,134 +69,80 @@ class FamilyCog(commands.Cog):
         await self.bot.wait_until_ready()
         Logger.info("[Grocery Task] Ready for grocery task!")
     
-    # -- Groceries --
-    #@helper.family_member_only
-    @app_commands.command(name="check_groceries", description="Check all the groceries the AI Agent recorded")
-    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-    @helper.maybe_guilds
-    async def check_groceries(self, interaction: discord.Interaction):
-        in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
-        ephemeral = in_guild
-        await interaction.response.defer(ephemeral=ephemeral)
-
-        # Check owner or family member
-        is_owner = await self.bot.is_owner(interaction.user)
-        is_member = family_manager.check_member(interaction.user)
-        if not (is_owner or is_member):
-            await interaction.followup.send("No, you are not a family member or my owner!")
-            return
-
-        groceries_dict = family_manager.grocery_dict
-        groceries_dict_text = json.dumps(groceries_dict, indent=2, ensure_ascii=False)
-        output_text = "All groceries recorded by Gemini AI:\n"
-        output_text += f"```json\n{groceries_dict_text}\n```"
-        await interaction.followup.send(output_text)
+    # Compatibility shortcuts; the primary interface lives in /life.
+    async def allowed(self, interaction):
+        from src.life_ui import permitted, failure
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await permitted(self.bot, interaction)
+            return True
+        except Exception as error:
+            await failure(interaction, error)
+            return False
 
     async def item_name_auto_complete(self, interaction: discord.Interaction, current: str):
-        # Filter the list based on what the user has typed so far (current)
-        return [
-            app_commands.Choice(name=item_name, value=item_name)
-            for item_name in family_manager.grocery_dict.keys() if current.lower() in item_name.lower()
-        ][:25] # Always slice to 25!
-    
-    @helper.family_member_only
-    @app_commands.command(name="add_grocery", description="Add or remove specific amount of a grocery item from the data")
-    @app_commands.describe(item_name="The name of the item", amount="The amount of the item", unit="Optional, the unit of the item")
-    @app_commands.autocomplete(item_name=item_name_auto_complete)
-    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-    @helper.maybe_guilds
-    async def add_grocery(self, interaction: discord.Interaction, item_name: str, amount: int,
-                          unit: Optional[str] = None):
-        in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
-        ephemeral = in_guild
-        await interaction.response.defer(ephemeral=ephemeral)
+        if not family_manager.in_household(interaction.guild_id) or not family_manager.check_member(interaction.user):
+            return []
+        return [app_commands.Choice(name=n[:100], value=n[:100])
+                for n in family_manager.grocery_dict if current.casefold() in n.casefold()][:25]
 
-        # Check owner or family member
-        is_owner = await self.bot.is_owner(interaction.user)
-        is_member = family_manager.check_member(interaction.user)
-        if not (is_owner or is_member):
-            await interaction.followup.send("No, you are not a family member or my owner!")
+    @app_commands.command(name="check_groceries", description="查看共同庫存，並以按鈕補貨或記錄消耗")
+    @helper.maybe_guilds
+    async def check_groceries(self, interaction: discord.Interaction):
+        if not await self.allowed(interaction):
             return
-        
-        update_time = str(interaction.created_at)
-        member = interaction.user
-        member_role = member.display_name
-        if is_member:
-            member_dat = family_manager.get_member_data_by_id(member.id)
-            member_role = member_dat["role"]
-        amount = int(amount)
-        succeed, final_amount = family_manager.add_or_use_item(item_name, amount, user_name=member_role, unit=unit)
-        await interaction.followup.send(f"{'Succeeded' if succeed else 'Failed'}, the final amount of '{item_name}' is {final_amount}")
-    
-    @helper.family_member_only
-    @app_commands.command(name="delete_grocery", description="Delete a grocery completely from the data")
-    @app_commands.describe(item_name="The name of the item")
+        from src.life_ui import ListView, send
+        view = ListView(self.bot, interaction.user.id, 'stock')
+        await send(interaction, embed=view.card(), view=view)
+
+    @app_commands.command(name="add_grocery", description="調整庫存數量；日常可從生活面板操作")
+    @app_commands.describe(item_name="品項名稱", amount="增加填正數，消耗填負數", unit="單位，留空沿用原單位")
     @app_commands.autocomplete(item_name=item_name_auto_complete)
-    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    @helper.maybe_guilds
+    async def add_grocery(self, interaction: discord.Interaction, item_name: str, amount: int, unit: Optional[str] = None):
+        if not await self.allowed(interaction):
+            return
+        import asyncio
+        from src.life_ui import send, failure, after_change
+        from src import life_present as show
+        try:
+            result = await asyncio.to_thread(family_manager.life_store.execute_operation, str(interaction.user.id),
+                'stock_adjust', {'item_name': item_name, 'amount': amount, 'unit': unit or ''}, 'slash:' + str(interaction.id))
+            await send(interaction, embed=show.result_card(family_manager.life_store, 'stock_adjust', result))
+            await after_change(self.bot, 'stock_adjust', result)
+        except Exception as error:
+            await failure(interaction, error)
+
+    @app_commands.command(name="delete_grocery", description="移除庫存品項，確認後才套用")
+    @app_commands.describe(item_name="要移除的品項名稱")
+    @app_commands.autocomplete(item_name=item_name_auto_complete)
     @helper.maybe_guilds
     async def delete_grocery(self, interaction: discord.Interaction, item_name: str):
-        in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
-        ephemeral = in_guild
-        await interaction.response.defer(ephemeral=ephemeral)
-        
-        # Check owner or family member
-        is_owner = await self.bot.is_owner(interaction.user)
-        is_member = family_manager.check_member(interaction.user)
-        if not (is_owner or is_member):
-            await interaction.followup.send("No, you are not a family member or my owner!")
+        if not await self.allowed(interaction):
             return
-        
-        update_time = str(interaction.created_at)
-        member = interaction.user
-        member_role = member.display_name
-        if is_member:
-            member_dat = family_manager.get_member_data_by_id(member.id)
-            member_role = member_dat["role"]
-        
-        succeed, prev_amount = family_manager.delete_item(item_name, user_name=member_role)
-        if succeed:
-            await interaction.followup.send(f"Succeeded, you ({member_role}) have removed the previous {prev_amount} '{item_name}' from the data!")
-        else:
-            await interaction.followup.send(f"Failed, the item '{item_name}' does not exist!")
-    
-    @helper.family_member_only
-    @app_commands.command(name="save_groceries", description="Save all the groceries to spreadsheet")
-    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+        import asyncio
+        from src.life_ui import send, failure, DraftView
+        from src import life_present as show
+        try:
+            draft = await asyncio.to_thread(family_manager.life_store.create_draft, str(interaction.user.id),
+                                             'stock_delete', {'item_name': item_name})
+            await send(interaction, embed=show.draft_card(family_manager.life_store, draft), view=DraftView(self.bot, draft))
+        except Exception as error:
+            await failure(interaction, error)
+
+    @app_commands.command(name="save_groceries", description="將目前庫存同步到 Google 試算表")
     @helper.maybe_guilds
     async def save_groceries_to_spread(self, interaction: discord.Interaction):
-        in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
-        ephemeral = in_guild
-        await interaction.response.defer(ephemeral=ephemeral)
-        
-        # Check owner or family member
-        is_owner = await self.bot.is_owner(interaction.user)
-        is_member = family_manager.check_member(interaction.user)
-        if not (is_owner or is_member):
-            await interaction.followup.send("No, you are not a family member or my owner!")
+        if not await self.allowed(interaction):
             return
-        
-        saved = False
-        succeed = False
+        from src.life_ui import send
         try:
             saved = await family_manager.save_all_grocery_to_spread()
-            succeed = True
+            await send(interaction, '庫存已同步到試算表。' if saved else '試算表已是最新資料。')
         except Exception as error:
-            Logger.warning(f"Error saving grocery to spread: {error}")
-            Logger.warning(f"{error.__class__.__name__}: {error}")
-        
-        if succeed:
-            if saved:
-                await interaction.followup.send("Grocery succeeded saved to spread!")
-            else:
-                await interaction.followup.send("Already up to date, nothing to be saved!")
-        else:
-            await interaction.followup.send("Failed to save grocery to spread!")
-        
+            Logger.warning(f'庫存同步失敗：{type(error).__name__}')
+            await send(interaction, '試算表暫時無法同步。本機庫存已保留，系統會稍後再試。')
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(FamilyCog(bot))
-

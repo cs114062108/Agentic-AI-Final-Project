@@ -1,4 +1,6 @@
-# LifeTogether Discord 管理更新
+# LifeTogether Discord 管理更新（歷史文件）
+
+> 此檔記錄上一版更新。**本次產品版請改讀 [新版操作說明](Discord_Product_v1.md) 與 [部署說明](Product_Deployment.md)**；本次更新包使用 `update.patch`，不使用本文舊 Git bundle。
 
 本次更新以 GitHub `3aa9448ea04b2d2ea091cb37e74774e4b55bda3e` 為基礎。這是主聊天室已部署的版本，使用 SQLite 儲存任務、庫存、食材與分帳，並保留 Google Sheets 整合。
 
