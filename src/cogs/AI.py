@@ -17,7 +17,7 @@ import time
 from src.agent.agent_service import AgentService
 
 # Save history to spreads
-from src.core.services import history_manager, family_manager
+from src.core.services import history_manager, family_manager, resource_manager
 
 # API
 from src.data.api import *
@@ -151,17 +151,18 @@ class AICog(commands.Cog):
             response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
             clamped_response_text = response_text[:1900]
             
+            # Reply the AI's response anyway
+            await message.reply(clamped_response_text, allowed_mentions=discord.AllowedMentions.none())
+            
             # Model answers can include earlier financial context, so always open them privately.
             if (message.guild is not None and is_reply) or draft_ids:
                 from src.life_ui import AIResultView
                 if message.guild is None:
-                    await message.reply('已整理好內容。請到家庭伺服器使用 /life 查看待確認草稿，並在那裡確認操作。', allowed_mentions=discord.AllowedMentions.none())
+                    await message.reply(f'已整理好內容。請到家庭伺服器使用 {resource_manager.get_app_command_mention_by_name("life")} 查看待確認草稿，並在那裡確認操作。', allowed_mentions=discord.AllowedMentions.none())
                     return
                 view = AIResultView(self.bot, user.id, clamped_response_text, draft_ids)
                 view.message = await message.reply('已整理好你的草稿，點下方按鈕查看與確認。' if draft_ids else '已整理好回覆，點下方按鈕私下查看。',
                                                    view=view, allowed_mentions=discord.AllowedMentions.none())
-            else:
-                await message.reply(clamped_response_text, allowed_mentions=discord.AllowedMentions.none())
     
     # -- Get chat history --
     #@helper.family_member_only

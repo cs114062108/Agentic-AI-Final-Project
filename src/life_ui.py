@@ -6,12 +6,16 @@ import re
 from uuid import uuid4
 
 import discord
+from discord.ext import commands
 
 from src.life_store import LifeError, now, TZ, parse_time
 from src.life_input import deadline, shopping_lines
 from src import life_present as show
 from src.utils import Logger
 
+def r_manager():
+    from src.core.services import resource_manager
+    return resource_manager
 
 def manager():
     from src.core.services import family_manager
@@ -58,7 +62,7 @@ class GuardedView(discord.ui.View):
         super().__init__(timeout=timeout)
         self.bot, self.actor = bot, str(actor) if actor is not None else None
 
-    async def interaction_check(self, interaction):
+    async def interaction_check(self, interaction: discord.Interaction):
         try:
             await permitted(self.bot, interaction)
             if self.actor is not None and self.actor != str(interaction.user.id):
@@ -68,7 +72,7 @@ class GuardedView(discord.ui.View):
             await send(interaction, str(error))
             return False
 
-    async def on_error(self, interaction, error, item):
+    async def on_error(self, interaction: discord.Interaction, error, item):
         await failure(interaction, error)
 
     def action(self, label, callback, *, style=discord.ButtonStyle.secondary, row=None, custom_id=None):
@@ -187,11 +191,11 @@ class TaskView(GuardedView):
             self.add_item(TaskButton(task['id'], 'cancel'))
         # Secondary actions live only on an actor-bound private detail view.
         if actor is not None:
-            async def template(i):
+            async def template(i: discord.Interaction):
                 await i.response.send_modal(TemplateForm(bot, i.user.id, task))
             self.action('存成常用範本', template)
             if task['status'] == 'DONE' and task['kind'] == 'shopping' and task.get('assignee') == str(actor):
-                async def expense(i):
+                async def expense(i: discord.Interaction):
                     await i.response.send_modal(ExpenseForm(bot, i.user.id, task_id=task['id'], title=task['title']))
                 self.action('登記這筆採買支出', expense)
 
@@ -206,10 +210,10 @@ class DraftButton(discord.ui.DynamicItem[discord.ui.Button],
         self.draft_id, self.revision, self.action_name = draft_id, int(revision), action
 
     @classmethod
-    async def from_custom_id(cls, interaction, item, match):
+    async def from_custom_id(cls, interaction: discord.Interaction, item, match):
         return cls(match['draft_id'], match['revision'], match['action'])
 
-    async def callback(self, i):
+    async def callback(self, i: discord.Interaction):
         try:
             await permitted(i.client, i)
             draft = store().get_draft(str(i.user.id), self.draft_id)
@@ -244,7 +248,7 @@ class DraftButton(discord.ui.DynamicItem[discord.ui.Button],
 
 
 class DraftView(discord.ui.View):
-    def __init__(self, bot, draft):
+    def __init__(self, bot: commands.Bot, draft):
         super().__init__(timeout=None)
         actions = ('confirm', 'edit', 'cancel') if draft['operation'] in (
             'create_task', 'expense', 'batch_tasks', 'food_add', 'food_remove', 'stock_adjust', 'threshold', 'schedule_create') else ('confirm', 'cancel')
@@ -253,7 +257,7 @@ class DraftView(discord.ui.View):
 
 
 class BaseForm(discord.ui.Modal):
-    def __init__(self, bot, actor, title):
+    def __init__(self, bot: commands.Bot, actor, title):
         super().__init__(title=title, timeout=600, custom_id='lt:form:' + uuid4().hex)
         self.bot, self.actor, self.nonce = bot, str(actor), uuid4().hex
         self.fields = {}
@@ -281,15 +285,15 @@ class BaseForm(discord.ui.Modal):
             return field.values[0] if field.values else next((o.value for o in field.options if o.default), fallback)
         return str(field.value).strip()
 
-    async def authorize(self, i, *, admin=False):
+    async def authorize(self, i: discord.Interaction, *, admin=False):
         await permitted(self.bot, i, admin=admin)
         if self.actor != str(i.user.id):
             raise LifeError('只能送出自己的表單。')
 
-    async def on_error(self, interaction, error):
+    async def on_error(self, interaction: discord.Interaction, error):
         await failure(interaction, error)
 
-    async def finish(self, i, operation, payload, *, confirmation=False, draft=None):
+    async def finish(self, i: discord.Interaction, operation, payload, *, confirmation=False, draft=None):
         await self.authorize(i)
         await i.response.defer(ephemeral=True)
         if draft:
@@ -452,34 +456,34 @@ class ListView(GuardedView):
             selector.callback = selected
             self.add_item(selector)
         for text, shift in [('上一頁', -1), ('下一頁', 1)]:
-            async def page_callback(i, delta=shift):
+            async def page_callback(i: discord.Interaction, delta=shift):
                 target = ListView(bot, actor, mode, self.page + delta, manager_mode=self.manager_mode)
                 await i.response.edit_message(embed=target.card(), view=target)
             b = self.action(text, page_callback, row=1)
             b.disabled = not (0 <= self.page + shift < max(1, (len(self.rows) + 4) // 5))
-        async def refresh(i):
+        async def refresh(i: discord.Interaction):
             target = ListView(bot, actor, mode, self.page, manager_mode=self.manager_mode)
             await i.response.edit_message(embed=target.card(), view=target)
         self.action('重新整理', refresh, row=1)
-        async def home(i):
+        async def home(i: discord.Interaction):
             await i.response.edit_message(embed=home_card(), view=HomeView(bot))
         self.action('生活面板', home, row=1)
         if mode in ('tasks', 'tasks_done'):
-            async def history(i):
+            async def history(i: discord.Interaction):
                 target = ListView(bot, actor, 'tasks_done' if mode == 'tasks' else 'tasks')
                 await i.response.edit_message(embed=target.card(), view=target)
             self.action('已完成紀錄' if mode == 'tasks' else '進行中', history, row=2)
         if mode == 'stock':
-            async def add(i):
+            async def add(i: discord.Interaction):
                 await i.response.send_modal(ActionForm(bot, actor, 'stock'))
             self.action('庫存增減', add, row=2)
             for label, target_mode in [('食材保存', 'foods'), ('低庫存', 'low')]:
-                async def switch(i, target=target_mode):
+                async def switch(i: discord.Interaction, target=target_mode):
                     view = ListView(bot, actor, target)
                     await i.response.edit_message(embed=view.card(), view=view)
                 self.action(label, switch, row=2)
         if mode in ('foods', 'expenses', 'schedules'):
-            async def add(i):
+            async def add(i: discord.Interaction):
                 form = ActionForm(bot, actor, 'food') if mode == 'foods' else ExpenseForm(bot, actor) if mode == 'expenses' else ScheduleForm(bot, actor)
                 await i.response.send_modal(form)
             self.action({'foods': '登記食材', 'expenses': '記一筆支出', 'schedules': '新增週期家事'}[mode], add, row=2, style=discord.ButtonStyle.primary)
@@ -547,34 +551,34 @@ class ListView(GuardedView):
 
 
 class DetailView(GuardedView):
-    def __init__(self, bot, actor, mode, row, *, manager_mode=False):
+    def __init__(self, bot: commands.Bot, actor, mode, row, *, manager_mode=False):
         super().__init__(bot, actor)
         self.manager_mode = manager_mode
         self.mode, self.row = mode, row
         if mode in ('stock', 'low'):
             item = row.get('item_name') or row.get('item')
-            async def shopping(i):
+            async def shopping(i: discord.Interaction):
                 existing = next((t for t in store().list_tasks() if t['kind'] == 'shopping' and t['item'].casefold() == item.casefold()), None)
                 if existing:
                     return await send(i, '這個品項已有未完成採買任務，可直接接手：', embed=show.task_card(store(), existing), view=TaskView(bot, existing, actor))
                 qty = max(1, row.get('minimum', 1) - row.get('amount', 0))
                 await i.response.send_modal(ActionForm(bot, actor, 'shopping', {'item': item, 'quantity': qty, 'unit': row.get('unit') or '個', 'place': row.get('place', '')}))
             self.action('建立採買草稿', shopping, style=discord.ButtonStyle.primary)
-            async def threshold(i):
+            async def threshold(i: discord.Interaction):
                 await i.response.send_modal(ActionForm(bot, actor, 'threshold', {'item': item, 'minimum': row.get('minimum', 1), 'unit': row.get('unit') or '個'}))
             self.action('設定最低庫存', threshold)
             if mode == 'stock':
-                async def stock(i):
+                async def stock(i: discord.Interaction):
                     await i.response.send_modal(ActionForm(bot, actor, 'stock', {'item_name': item, 'unit': row.get('unit') or '個'}))
                 self.action('補貨／消耗', stock)
-                async def delete(i):
+                async def delete(i: discord.Interaction):
                     await permitted(bot, i)
                     await i.response.defer(ephemeral=True)
                     d = await asyncio.to_thread(store().create_draft, str(i.user.id), 'stock_delete', {'item_name': item})
                     await send(i, embed=show.draft_card(store(), d), view=DraftView(bot, d))
                 self.action('移除品項', delete, style=discord.ButtonStyle.danger)
         elif mode == 'foods':
-            async def consume(i):
+            async def consume(i: discord.Interaction):
                 await i.response.send_modal(ActionForm(bot, actor, 'consume', row))
             self.action('記錄消耗／丟棄', consume)
         elif mode == 'expenses':
@@ -583,7 +587,7 @@ class DetailView(GuardedView):
             if current['payer'] == str(actor) and debtors and not current.get('voided'):
                 selector = discord.ui.Select(placeholder='選擇已收到款項的成員', options=[
                     discord.SelectOption(label=show.name(store(), u).replace('\\', '')[:100], value=u) for u in debtors[:25]])
-                async def settle(i):
+                async def settle(i: discord.Interaction):
                     await permitted(bot, i)
                     await i.response.defer(ephemeral=True)
                     d = await asyncio.to_thread(store().create_draft, str(i.user.id), 'settle', {'expense_id': row['id'], 'debtor_id': selector.values[0]})
@@ -591,21 +595,21 @@ class DetailView(GuardedView):
                 selector.callback = settle
                 self.add_item(selector)
             if current['payer'] == str(actor) and not current.get('voided') and not current['settled']:
-                async def void(i):
+                async def void(i: discord.Interaction):
                     await permitted(bot, i)
                     await i.response.defer(ephemeral=True)
                     draft = await asyncio.to_thread(store().create_draft, str(i.user.id), 'expense_void', {'expense_id': row['id']})
                     await send(i, embed=show.draft_card(store(), draft), view=DraftView(bot, draft))
                 self.action('撤銷誤登支出', void, style=discord.ButtonStyle.danger)
         elif mode == 'templates':
-            async def use(i):
+            async def use(i: discord.Interaction):
                 snapshot = store().product_snapshot()['templates'].get(row['id'])
                 if not snapshot:
                     raise LifeError('範本已移除，請重新整理。')
                 await i.response.send_modal(ActionForm(bot, actor, 'shopping' if snapshot['task']['kind'] == 'shopping' else 'chore', snapshot['task']))
             self.action('使用這個範本', use, style=discord.ButtonStyle.primary)
             if row['owner'] == str(actor) or self.manager_mode:
-                async def remove(i):
+                async def remove(i: discord.Interaction):
                     await permitted(bot, i, admin=self.manager_mode)
                     await i.response.defer(ephemeral=True)
                     await asyncio.to_thread(store().delete_template, str(i.user.id), row['id'], self.manager_mode)
@@ -614,7 +618,7 @@ class DetailView(GuardedView):
         elif mode == 'schedules':
             if row['owner'] == str(actor) or self.manager_mode:
                 for label, action in [('恢復' if row['paused'] else '暫停', 'resume' if row['paused'] else 'pause'), ('移除排程', 'delete')]:
-                    async def change(i, selected=action):
+                    async def change(i: discord.Interaction, selected=action):
                         await permitted(bot, i, admin=self.manager_mode)
                         await i.response.defer(ephemeral=True)
                         await asyncio.to_thread(store().change_schedule, str(i.user.id), row['id'], selected, self.manager_mode)
@@ -648,14 +652,14 @@ class DetailView(GuardedView):
         return show.embed('週期家事 · ' + r['title'], ('已暫停' if r['paused'] else '下次建立：' + show.display_time(r['next_run'])) + '\n時間採台灣時間。')
 
 
-async def after_change(bot, operation, result):
+async def after_change(bot: commands.Bot, operation, result):
     tasks = result if operation == 'batch_tasks' else [result] if operation in ('create_task', 'task_action') else []
     for task in tasks:
         await publish_task(bot, task)
     await refresh_panels(bot)
 
 
-async def publish_task(bot, task):
+async def publish_task(bot: commands.Bot, task):
     try:
         family = store().family_snapshot()
         channel_id = family['chat_channel_id']
@@ -680,7 +684,7 @@ async def publish_task(bot, task):
         Logger.warning(f'任務已儲存，共用卡片暫時無法更新：{type(error).__name__}')
 
 
-async def refresh_panels(bot):
+async def refresh_panels(bot: commands.Bot):
     for saved in store().product_snapshot()['panels'].values():
         try:
             if saved['guild_id'] != str(manager().household_guild_id):
@@ -694,7 +698,7 @@ async def refresh_panels(bot):
             Logger.info(f'生活面板暫時無法更新：{type(error).__name__}')
 
 
-async def ensure_panel(bot):
+async def ensure_panel(bot: commands.Bot):
     family = store().family_snapshot()
     target = family['chat_channel_id']
     if not target:
@@ -716,7 +720,7 @@ async def ensure_panel(bot):
     return message
 
 
-def admin_cog(bot):
+def admin_cog(bot: commands.Bot):
     cog = bot.get_cog('FamilyAdminCog')
     if cog is None:
         raise LifeError('家庭管理模組尚未就緒，請稍後重試。')
@@ -735,7 +739,7 @@ def settings_card():
 
 
 class AdminView(GuardedView):
-    async def interaction_check(self, i):
+    async def interaction_check(self, i: discord.Interaction):
         try:
             await permitted(self.bot, i, admin=True)
             if self.actor and self.actor != str(i.user.id):
@@ -831,13 +835,13 @@ class FamilyForm(BaseForm):
             self.text('start', '安靜時段開始（選填，台灣時間）', settings['quiet_start'], required=False, hint='22:00；兩欄都清空可取消安靜時段')
             self.text('end', '安靜時段結束（選填，台灣時間）', settings['quiet_end'], required=False, hint='08:00')
 
-    async def selected_channel(self, i):
+    async def selected_channel(self, i: discord.Interaction):
         if not self.channel.values:
             return None
         channel = self.channel.values[0]
         return i.guild.get_channel(channel.id) or await i.guild.fetch_channel(channel.id)
 
-    async def on_submit(self, i):
+    async def on_submit(self, i: discord.Interaction):
         try:
             await self.authorize(i, admin=True)
             cog = admin_cog(self.bot)
@@ -875,7 +879,7 @@ class FamilyForm(BaseForm):
             await failure(i, error)
 
 
-async def open_home(bot, interaction):
+async def open_home(bot: commands.Bot, interaction: discord.Interaction):
     from src.family_access import manager_allowed
     if not manager().in_household(interaction.guild_id):
         raise LifeError('請在設定的家庭伺服器開啟生活面板。')
@@ -886,7 +890,7 @@ async def open_home(bot, interaction):
     await send(interaction, embed=home_card(), view=HomeView(bot))
 
 
-def register(bot):
+def register(bot: commands.Bot):
     if hasattr(bot, 'add_view'):
         bot.add_view(HomeView(bot))
         bot.add_dynamic_items(TaskButton, DraftButton)
@@ -894,10 +898,12 @@ def register(bot):
 
 class AIResultView(GuardedView):
     """Open an actor's model answer/drafts privately from a normal chat message."""
-    def __init__(self, bot, actor, text, draft_ids):
+    message: discord.Message
+    
+    def __init__(self, bot: commands.Bot, actor: int, text: str, draft_ids: list):
         super().__init__(bot, actor)
         self.message = None
-        async def open_result(i):
+        async def open_result(i: discord.Interaction):
             await i.response.defer(ephemeral=True)
             if not draft_ids:
                 return await send(i, text)
@@ -907,7 +913,7 @@ class AIResultView(GuardedView):
                     if draft['status'] == 'pending':
                         await send(i, embed=show.draft_card(store(), draft), view=DraftView(bot, draft))
                     elif draft['status'] == 'committed':
-                        await send(i, '這份草稿已確認套用，可從 /life 查看最新資料。')
+                        await send(i, f'這份草稿已確認套用，可從 {r_manager().get_app_command_mention_by_name("life")} 查看最新資料。')
                     else:
                         await send(i, '這份草稿已取消，沒有套用。')
                 except LifeError as error:
@@ -917,6 +923,6 @@ class AIResultView(GuardedView):
     async def on_timeout(self):
         if self.message:
             try:
-                await self.message.edit(content='這個私人入口已逾時。可從 /life 的「待確認草稿」繼續，或重新詢問。', view=None)
+                await self.message.edit(content=f'這個私人入口已逾時。可從 {r_manager().get_app_command_mention_by_name("life")} 的「待確認草稿」繼續，或重新詢問。', view=None)
             except discord.HTTPException:
                 pass

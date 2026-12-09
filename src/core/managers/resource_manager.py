@@ -49,6 +49,20 @@ class ResourceManager:
         else:
             Logger.warning("Error passing bot")
     
+    # -- Get app command by name --
+    def get_app_command_by_name(self, name: str) -> AppCommand | None:
+        for command in self._synced_commands:
+            if command.name == name:
+                return command
+        return None
+    
+    def get_app_command_mention_by_name(self, name: str) -> str:
+        command = self.get_app_command_by_name(name)
+        if command is not None:
+            return f"</{command.name}:{command.id}>"
+        else:
+            return f"`/{name}`"
+    
     # -- Fetch app commands --
     async def fetch_app_commands(self) -> list[AppCommand]:
         """Fetch currently synced command IDs from Discord API."""

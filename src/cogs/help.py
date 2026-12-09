@@ -118,7 +118,7 @@ class Help(commands.Cog):
         filter_str = f"`{filter}` " if filter != "None" else ""
         embed = discord.Embed(
             title="LifeTogether · 進階指令一覽",
-            description="日常使用請直接開啟 /life，按鈕和表單會帶你完成。以下保留進階指令。",
+            description=f"日常使用請直接開啟 {resource_manager.get_app_command_mention_by_name("life")}，按鈕和表單會帶你完成。以下保留進階指令。",
             color=0x3498db
         )
         bot_user = self.bot.user
