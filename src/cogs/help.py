@@ -188,13 +188,17 @@ class Help(commands.Cog):
         Handles single category length & total embed length limits safely.
         """
         if category is None and filter == "None":
+            ephmeral = True
             from src.life_ui import open_home, failure
             try:
                 return await open_home(self.bot, interaction)
             except Exception as error:
                 return await failure(interaction, error)
+        else:
+            ephmeral = False
+        
         # Acknowledge that a message should be sent later (ignore the default 3 seconds)
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=ephmeral)
         categories = await self.get_command_categories(filter)
         
         # Establishing the Embeds
