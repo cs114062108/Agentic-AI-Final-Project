@@ -125,6 +125,7 @@ class AICog(commands.Cog):
         
         # Strip bot mentions
         bot_mention = self.bot.user.mention
+        is_reply = bot_mention not in prompt # Is actually replying to the bot's message
         mention_len = len(bot_mention)
         if prompt.startswith(bot_mention + ' '):
             prompt = prompt[mention_len+1:]
@@ -148,17 +149,19 @@ class AICog(commands.Cog):
             if not family_manager.check_member(user):
                 return
             response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
+            clamped_response_text = response_text[:1900]
+            
             # Model answers can include earlier financial context, so always open them privately.
-            if message.guild is not None or draft_ids:
+            if (message.guild is not None and is_reply) or draft_ids:
                 from src.life_ui import AIResultView
                 if message.guild is None:
                     await message.reply('已整理好內容。請到家庭伺服器使用 /life 查看待確認草稿，並在那裡確認操作。', allowed_mentions=discord.AllowedMentions.none())
                     return
-                view = AIResultView(self.bot, user.id, response_text[:1900], draft_ids)
+                view = AIResultView(self.bot, user.id, clamped_response_text, draft_ids)
                 view.message = await message.reply('已整理好你的草稿，點下方按鈕查看與確認。' if draft_ids else '已整理好回覆，點下方按鈕私下查看。',
                                                    view=view, allowed_mentions=discord.AllowedMentions.none())
             else:
-                await message.reply(response_text[:1950], allowed_mentions=discord.AllowedMentions.none())
+                await message.reply(clamped_response_text, allowed_mentions=discord.AllowedMentions.none())
     
     # -- Get chat history --
     #@helper.family_member_only
@@ -169,11 +172,12 @@ class AICog(commands.Cog):
     @helper.maybe_guilds
     async def get_chat_history(self, interaction: discord.Interaction, 
                                user: Optional[discord.User] = None,
-                               export_format: Literal["JSON", "Markdown (Readable)"] = "JSON"):
+                               export_format: Literal["JSON", "Markdown (Readable)"] = "JSON",
+                               show_others: Literal["True", "False"] = "False"):
         # Acknowledge that a message should be sent later (ignore the default 3 seconds)
         in_guild = interaction.guild is not None
         is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
-        ephemeral = in_guild
+        ephemeral = in_guild and not(show_others == "True")
         await interaction.response.defer(ephemeral=ephemeral)
         
         # Check bot
@@ -188,8 +192,9 @@ class AICog(commands.Cog):
         is_member = family_manager.check_member(requester) or is_owner
         is_checking_others = (user is not None) and (user != requester)
         if is_checking_others:
-            await interaction.followup.send(f"{requester.mention}, you can only export your own chat history.")
-            return
+            if not is_owner:
+                await interaction.followup.send(f"{requester.mention}, you can only export your own chat history.")
+                return
         
         if not is_member:
             await interaction.followup.send('僅有效家庭成員可查看自己的聊天紀錄。', ephemeral=True)
