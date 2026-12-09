@@ -31,6 +31,7 @@ class AICog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._life_chat_locks = {}
         
         # -- Start Background Tasks --
         self.save_chat_histories_task.start()
@@ -92,8 +93,8 @@ class AICog(commands.Cog):
         
         # Call chat with AI
         in_dm = not message.guild
-        in_agent_channel = family_manager.message_in_agent_channel(message) or True
-        is_member = family_manager.check_member(message.author) or await self.bot.is_owner(message.author) or True
+        in_agent_channel = family_manager.message_in_agent_channel(message)
+        is_member = family_manager.check_member(message.author) or await self.bot.is_owner(message.author)
         not_prefix = not message.content.startswith('!')
         condition = (in_dm or in_agent_channel) and not_prefix
         if condition:
@@ -127,13 +128,18 @@ class AICog(commands.Cog):
             prompt = prompt[mention_len+1:]
         elif prompt.startswith(bot_mention):
             prompt = prompt[mention_len:]
+        if not (family_manager.check_member(user) or await self.bot.is_owner(user)):
+            return
         if prompt == "":
             return
         
         async with message.channel.typing():
-            response_text = await AgentService.chat_engage(user_id=user.name, prompt=prompt, user_name=user.display_name)
+            import asyncio
+            lock = self._life_chat_locks.setdefault(user.id, asyncio.Lock())
+            async with lock:
+                response_text = await AgentService.chat_engage(user_id=str(user.id), prompt=prompt, user_name=user.display_name)
             response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
-            await message.reply(response_text)
+            await message.reply(response_text[:1950], allowed_mentions=discord.AllowedMentions.none())
     
     # -- Get chat history --
     #@helper.family_member_only
@@ -147,8 +153,8 @@ class AICog(commands.Cog):
                                export_format: Literal["JSON", "Markdown (Readable)"] = "JSON"):
         # Acknowledge that a message should be sent later (ignore the default 3 seconds)
         in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction) or True
-        ephemeral = in_guild and (not is_agent_channel)
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
+        ephemeral = in_guild
         await interaction.response.defer(ephemeral=ephemeral)
         
         # Check bot
@@ -162,8 +168,8 @@ class AICog(commands.Cog):
         is_owner = await self.bot.is_owner(requester)
         is_member = family_manager.check_member(requester) or is_owner
         is_checking_others = (user is not None) and (user != requester)
-        if is_checking_others and not(is_member):
-            await interaction.followup.send(f"{requester.mention}, you have to be a family member or my owner to view other's chat history!")
+        if is_checking_others:
+            await interaction.followup.send(f"{requester.mention}, you can only export your own chat history.")
             return
         
         # Deal with format
@@ -209,8 +215,8 @@ class AICog(commands.Cog):
     @helper.maybe_guilds
     async def save_chat_histories(self, interaction: discord.Interaction):
         in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction) or True
-        ephemeral = in_guild and (not is_agent_channel)
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
+        ephemeral = in_guild
         await interaction.response.defer(ephemeral=ephemeral)
         
         # Check owner or family member

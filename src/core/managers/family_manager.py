@@ -4,6 +4,8 @@ import json
 import random
 import asyncio
 from collections import defaultdict
+from src.life_store import LifeStore, LifeError
+import os
 
 import discord
 from discord import User, Member
@@ -69,14 +71,11 @@ class FamilyManager():
         # Bot
         self.bot = None
         
-        # Groceries
-        def get_default_grocery() -> Grocery:
-            grocery: Grocery = {"item_name": "Null", "amount": 0, "unit": "", "last_recorded_by": ""}
-            return grocery
-        
-        self.grocery_dict = defaultdict(get_default_grocery)
-        self.grocery_updated = False
-        
+        # Durable inventory and shared tasks use one transaction store.
+        self.life_store = LifeStore(os.getenv("LIFE_DB_PATH", "saves/lifetogether.sqlite3"))
+        self._stock_synced_version = -1
+        self._stock_sync_lock = asyncio.Lock()
+
         # Notes
         self.notes = []
         self.notes_updated = False
@@ -110,8 +109,8 @@ class FamilyManager():
         channel_sheet = await self.get_channel_work_sheet()
         channel_rows = await self.spread_manager.sheet_get_all_records(channel_sheet)
         for row in channel_rows:
-            key = row["guild_id"]
-            val = row["channel_id"]
+            key = int(row["guild_id"])
+            val = int(row["channel_id"])
             self.agent_channel_id_map[key] = val
         Logger.info(f"agent_channel_id_map = {self.agent_channel_id_map}")
     
@@ -122,7 +121,8 @@ class FamilyManager():
         member_rows = await self.spread_manager.sheet_get_all_records(member_sheet)
         self.family_member_datas = member_rows
         for member_dat in self.family_member_datas:
-            member_id = member_dat["id"]
+            member_id = int(member_dat["id"])
+            member_dat["id"] = member_id
             member_name = member_dat["name"]
             member_role = member_dat["role"]
             self.family_member_ids.append(member_id)
@@ -132,18 +132,25 @@ class FamilyManager():
         Logger.info(f"Got {len(self.family_member_ids)} family member datas")
         Logger.info(f"Family member IDs: {self.family_member_ids}")
     
+    @property
+    def grocery_dict(self):
+        return self.life_store.inventory()[0]
+
+    @property
+    def grocery_updated(self):
+        return self.life_store.inventory()[1] != self._stock_synced_version
+
     async def load_in_all_grocery_from_spread(self):
-        """Load in all grocery data from spread and pass into grocery_dict"""
-        # --- Grocery data ---
-        Logger.info("Loading grocery data from spread")
-        grocery_dats = await self.read_all_grocery_from_spread()
-        if not grocery_dats:
-            return
-        
-        for grocery_dat in grocery_dats:
-            grocery_name = grocery_dat["item_name"]
-            self.grocery_dict[grocery_name] = grocery_dat
-    
+        # Import only once; never overwrite newer local transactions on restart.
+        with self.life_store.state() as state:
+            if state['seeded']:
+                return
+        sheet = await self.get_grocery_work_sheet()
+        if sheet is None:
+            raise RuntimeError("Cannot initialize inventory: configure the existing Google Sheets first")
+        rows = await self.spread_manager.sheet_get_all_records(sheet)
+        await asyncio.to_thread(self.life_store.seed_stock, rows)
+
     async def load_in_all_notes_from_spread(self):
         """Load in all notes data from spread and pass into notes"""
         # --- Notes data ---
@@ -387,111 +394,33 @@ class FamilyManager():
         return grocery_dats
     
     async def save_all_grocery_to_spread(self) -> bool:
-        """Save all the grocery data to spread"""
-        # Check if grocery is updated
-        if not self.grocery_updated:
-            Logger.info("Nothing changed in grocery, don't save to spread")
-            return False
-        Logger.info("Grocery updated, saving to spread:")
-        
-        sheet = await self.get_grocery_work_sheet()
-        headers = typed_dict_get_keys(Grocery)
-        
-        # Prepare all current grocery rows
-        rows: list[list] = []
-        for name, grocery in self.grocery_dict.items():
-            grocery_row = [val for key, val in grocery.items()]
-            rows.append(grocery_row)
-            
-        # Overwrite worksheet with current state, automatically clearing deleted items
-        await self.spread_manager.sheet_overwrite_all(sheet, headers, rows)
-        
-        # Grocery updated
-        self.grocery_updated = False
-        
-        return True
-    
+        async with self._stock_sync_lock:
+            inventory, version = self.life_store.inventory()
+            if version == self._stock_synced_version:
+                return False
+            sheet = await self.get_grocery_work_sheet()
+            if sheet is None:
+                raise RuntimeError("Google Sheets unavailable; local inventory remains saved")
+            headers = typed_dict_get_keys(Grocery)
+            rows = [[g[k] for k in headers] for g in inventory.values()]
+            await self.spread_manager.sheet_overwrite_all(sheet, headers, rows)
+            self._stock_synced_version = version
+            return True
+
     def add_or_use_item(self, item_name: str, amount: int, unit: str = "", user_name: str = "") -> tuple[bool, int]:
-        """Add or use item, returns succeed or not and the final amount"""
-        total_amount = self.grocery_dict[item_name]["amount"]
-        succeed = (amount <= total_amount) or (amount >= 0)
+        try:
+            return True, self.life_store.adjust_stock(item_name, amount, unit or "", user_name)
+        except LifeError:
+            return False, next((v['amount'] for k,v in self.grocery_dict.items() if k.casefold()==item_name.strip().casefold()),0)
 
-        if not succeed:
-            return (succeed, amount)
-
-        self.grocery_dict[item_name]["amount"] += amount
-        
-        # prev unit and user name
-        prev_unit = self.grocery_dict[item_name]["unit"]
-        prev_user_name = self.grocery_dict[item_name]["last_recorded_by"]
-        
-        # Set unit and user name
-        if unit:
-            self.grocery_dict[item_name]["unit"] = unit
-        if user_name:
-            self.grocery_dict[item_name]["last_recorded_by"] = user_name
-        
-        # Item name is null
-        if self.grocery_dict[item_name]["item_name"] != item_name:
-            self.grocery_dict[item_name]["item_name"] = item_name
-        
-        final_amount = self.grocery_dict[item_name]["amount"]
-        
-        # Grocery updated
-        updated = succeed and (amount != 0 or unit != prev_unit or user_name != prev_user_name)
-        if updated:
-            self.grocery_updated = True
-        
-        return (succeed, final_amount)
-    
     def clear_item(self, item_name: str, user_name: str = "") -> tuple[bool, int]:
-        """
-        Clear the amount of a item, returns succeed or not and the previous amount
-        
-        Returns:
-            succeed (bool): is True only if previous_amount is at least 1
-            previous_amount (int): is -1 if the item is not in the groceries data
-        """
-        previous_amount = -1
-        succeed = False
-        if item_name in self.grocery_dict:
-            previous_amount = self.grocery_dict[item_name]["amount"]
-            if previous_amount >= 1:
-                self.grocery_dict[item_name]["amount"] = 0
-                self.grocery_dict[item_name]["last_recorded_by"] = user_name
-                succeed = True
-        
-        # Grocery updated
-        updated = succeed
-        if updated:
-            self.grocery_updated = True
-        
-        return (succeed, previous_amount)
-    
-    def delete_item(self, item_name: str, user_name: str = "") -> tuple[bool, int]:
-        """
-        Delete an item completely from the groceries data, returns succeed or not and the previous amount
+        return self.life_store.delete_stock(item_name,user_name,clear=True)
 
-        Returns:
-            succeed (bool): is True only if the item exist in the groceries data
-            previous_amount (int): is -1 if the item is not in the groceries data
-        """
-        previous_amount = -1
-        succeed = False
-        if item_name in self.grocery_dict:
-            previous_amount = self.grocery_dict[item_name]["amount"]
-            del self.grocery_dict[item_name]
-            succeed = True
-        
-        # Grocery updated
-        updated = succeed
-        if updated:
-            self.grocery_updated = True
-        
-        return (succeed, previous_amount)
-    
-    # --- Agent channel ---
+    def delete_item(self, item_name: str, user_name: str = "") -> tuple[bool, int]:
+        return self.life_store.delete_stock(item_name,user_name)
+
     async def set_agent_target_channel(self, guild_id: str, channel_id: str):
+        guild_id, channel_id = int(guild_id), int(channel_id)
         if not self.agent_channel_id_map.get(guild_id):
             sheet = await self.get_channel_work_sheet()
             row = [str(guild_id), str(channel_id)]

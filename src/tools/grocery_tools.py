@@ -6,7 +6,6 @@ from src.extension import ToolCog
 from src.utils import Logger, ToolType
 from src.core.services import family_manager
 import json
-from copy import deepcopy
 
 cog: ToolCog[ToolType] = ToolCog("grocery_tool_cog")
 
@@ -62,10 +61,10 @@ def record_groceries(item_name: str, amount: int, user_name: str = "", unit: str
             result = f"You ({user_name}) removed {amount} '{unit}' of '{item_name}' from the list!"
         result += f" Now you have {final_amount} '{unit}' of '{item_name}'!"
     else:
-        result = f"Sorry, you don't have {amount} '{unit}' of '{item_name}' to remove, you only have {final_amount} '{prev_unit}'!"
+        result = f"Stock change rejected (invalid quantity or incompatible unit). Current stock: {final_amount} {prev_unit}."
     
     unit_changed = (unit != "") and unit != prev_unit
-    if unit_changed and (prev_item_dat is not None):
+    if succeeded and unit_changed and (prev_item_dat is not None):
         result += f" You have also changed the unit of '{item_name}' from '{prev_unit}' to '{unit}'!"
     
     Logger.info(f"[Add Grocery Tool] {result}")
@@ -74,7 +73,7 @@ def record_groceries(item_name: str, amount: int, user_name: str = "", unit: str
 @cog.tool(prefills=["user_name"])
 def delete_grocery_item(item_name: str, user_name: str) -> str:
     """Call this tool only if the user wants delete a grocery item from the data entirely. 
-    Call the other tool `clear_grocery_item` instead if the user just wants to clear the amount of an item.
+    For quantity changes, use record_groceries instead.
     
     Args:
         item_name (str): The name of the grocery item
@@ -94,21 +93,7 @@ def delete_grocery_item(item_name: str, user_name: str) -> str:
     Logger.info(f"[Delete Grocery Tool] {result}")
     return result
 
-# --- Shared Snapshotter & Restorer (only needs `item_name` from Agent args) ---
-@record_groceries.snapshotter
-@delete_grocery_item.snapshotter
-def _snapshot_grocery_item(item_name: str) -> dict | None:
-    item_data = family_manager.grocery_dict.get(item_name)
-    return deepcopy(item_data) if item_data is not None else None
-
-@record_groceries.restorer
-@delete_grocery_item.restorer
-def _restore_grocery_item(snapshot: dict | None, item_name: str):
-    if snapshot is None:
-        # The item did not exist before this tool call, so remove it on rollback
-        family_manager.grocery_dict.pop(item_name, None)
-    else:
-        family_manager.grocery_dict[item_name] = deepcopy(snapshot)
+# Inventory commits atomically in SQLite; never restore stale shared snapshots.
 
 # -- Setup --
 def setup(engine: ExtensionEngine[ToolType]):
