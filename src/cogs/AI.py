@@ -26,6 +26,9 @@ from src.utils import Logger
 # Helper
 from src.utils import helper
 
+def life_command_mention(name: str = "life") -> str:
+    return resource_manager.get_app_command_mention_by_name(name)
+
 class AICog(commands.Cog):
     bot: commands.Bot
 
@@ -107,12 +110,12 @@ class AICog(commands.Cog):
                 if is_member:
                     await self.call_chat(message)
                 else:
-                    await message.reply("你尚未登記為家庭成員，請管理者從 /life → 家庭設定新增你。")
+                    await message.reply(f"你尚未登記為家庭成員，請管理者從 {life_command_mention()} → 家庭設定新增你。")
             return
         
         # Original bot mention reply
         if bot_mentioned:
-            await message.reply('請到設定的聊天頻道 @我，或輸入 /life 開啟生活面板。')
+            await message.reply(f'請到設定的聊天頻道 @我，或輸入 {life_command_mention()} 開啟生活面板。')
     
     # -- Helpers --
     async def call_chat(self, message: discord.Message):
@@ -158,7 +161,7 @@ class AICog(commands.Cog):
             if (message.guild is not None and is_reply) or draft_ids:
                 from src.life_ui import AIResultView
                 if message.guild is None:
-                    await message.reply(f'已整理好內容。請到家庭伺服器使用 {resource_manager.get_app_command_mention_by_name("life")} 查看待確認草稿，並在那裡確認操作。', allowed_mentions=discord.AllowedMentions.none())
+                    await message.reply(f'已整理好內容。請到家庭伺服器使用 {life_command_mention()} 查看待確認草稿，並在那裡確認操作。', allowed_mentions=discord.AllowedMentions.none())
                     return
                 view = AIResultView(self.bot, user.id, clamped_response_text, draft_ids)
                 view.message = await message.reply('已整理好你的草稿，點下方按鈕查看與確認。' if draft_ids else '已整理好回覆，點下方按鈕私下查看。',
