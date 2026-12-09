@@ -76,13 +76,13 @@ class FamilyCog(commands.Cog):
     @helper.maybe_guilds
     async def check_groceries(self, interaction: discord.Interaction):
         in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction) or True
-        ephemeral = in_guild and (not is_agent_channel)
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
+        ephemeral = in_guild
         await interaction.response.defer(ephemeral=ephemeral)
 
         # Check owner or family member
         is_owner = await self.bot.is_owner(interaction.user)
-        is_member = family_manager.check_member(interaction.user) or True
+        is_member = family_manager.check_member(interaction.user)
         if not (is_owner or is_member):
             await interaction.followup.send("No, you are not a family member or my owner!")
             return
@@ -109,8 +109,8 @@ class FamilyCog(commands.Cog):
     async def add_grocery(self, interaction: discord.Interaction, item_name: str, amount: int,
                           unit: Optional[str] = None):
         in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction) or True
-        ephemeral = in_guild and (not is_agent_channel)
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
+        ephemeral = in_guild
         await interaction.response.defer(ephemeral=ephemeral)
 
         # Check owner or family member
@@ -126,7 +126,7 @@ class FamilyCog(commands.Cog):
         if is_member:
             member_dat = family_manager.get_member_data_by_id(member.id)
             member_role = member_dat["role"]
-        amount = float(amount) # To simulate that it is the AI Agent that added it
+        amount = int(amount)
         succeed, final_amount = family_manager.add_or_use_item(item_name, amount, user_name=member_role, unit=unit)
         await interaction.followup.send(f"{'Succeeded' if succeed else 'Failed'}, the final amount of '{item_name}' is {final_amount}")
     
@@ -138,8 +138,8 @@ class FamilyCog(commands.Cog):
     @helper.maybe_guilds
     async def delete_grocery(self, interaction: discord.Interaction, item_name: str):
         in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction) or True
-        ephemeral = in_guild and (not is_agent_channel)
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
+        ephemeral = in_guild
         await interaction.response.defer(ephemeral=ephemeral)
         
         # Check owner or family member
@@ -168,8 +168,8 @@ class FamilyCog(commands.Cog):
     @helper.maybe_guilds
     async def save_groceries_to_spread(self, interaction: discord.Interaction):
         in_guild = interaction.guild is not None
-        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction) or True
-        ephemeral = in_guild and (not is_agent_channel)
+        is_agent_channel = in_guild and family_manager.interact_in_agent_channel(interaction)
+        ephemeral = in_guild
         await interaction.response.defer(ephemeral=ephemeral)
         
         # Check owner or family member

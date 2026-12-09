@@ -127,6 +127,7 @@ class ChatSession:
         prefills: dict[str, object] = {}
         if self.__user_name is not None:
             prefills["user_name"] = self.__user_name
+        if self.__user_id is not None:
             prefills["user_id"] = self.__user_id
         return prefills
 

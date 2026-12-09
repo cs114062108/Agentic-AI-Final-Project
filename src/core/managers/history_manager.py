@@ -144,7 +144,7 @@ class HistoryManager():
             user_id = str(user)
             user_name = str(user)
             
-        histories = self.session_histories.get(user_name, [])
+        histories = self.session_histories.get(user_id, [])
         
         return histories
     
