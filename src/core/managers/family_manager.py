@@ -70,6 +70,8 @@ class FamilyManager():
         
         # Bot
         self.bot = None
+        self.household_guild_id = int(DEVELOPMENT_SERVER_ID)
+        self.management_lock = asyncio.Lock()
         
         # Durable inventory and shared tasks use one transaction store.
         self.life_store = LifeStore(os.getenv("LIFE_DB_PATH", "saves/lifetogether.sqlite3"))
@@ -94,14 +96,61 @@ class FamilyManager():
         self.agent_channel_id_map = {}
     
     async def setup(self):
-        tasks_to_setup = [
-            self.load_in_all_agent_channel_from_spread(),     # Target Channel IDs
-            self.load_in_all_member_from_spread(),            # Member IDs
-            self.load_in_all_grocery_from_spread(),           # Grocery data
-            self.load_in_all_notes_from_spread()              # Notes data
-        ]
-        
-        await asyncio.gather(*tasks_to_setup)
+        # Import existing Sheets settings once. Later restarts use committed SQLite
+        # settings, including archived members, so old Sheets rows cannot regrant access.
+        if self.life_store.family_snapshot() is None:
+            await asyncio.gather(
+                self.load_in_all_agent_channel_from_spread(),
+                self.load_in_all_member_from_spread(),
+            )
+            reminder = os.getenv('LIFE_REMINDER_CHANNEL_ID', '')
+            await asyncio.to_thread(
+                self.life_store.initialize_family, self.household_guild_id,
+                self.family_member_datas,
+                self.agent_channel_id_map.get(self.household_guild_id),
+                reminder if reminder.isdigit() else None,
+            )
+        self.refresh_family_settings()
+        await asyncio.gather(
+            self.load_in_all_grocery_from_spread(),
+            self.load_in_all_notes_from_spread(),
+        )
+
+    def in_household(self, guild_id):
+        return guild_id is not None and int(guild_id) == self.household_guild_id
+
+    def refresh_family_settings(self):
+        family = self.life_store.family_snapshot()
+        if family is None or int(family['guild_id']) != self.household_guild_id:
+            raise LifeError('資料庫綁定的家庭伺服器與 DEVELOPMENT_SERVER_ID 不一致。')
+        active = [dict(member, id=int(member['id']), role=member['alias'])
+                  for member in family['members'].values() if member['active']]
+        self.family_member_datas = active
+        self.family_member_ids = [member['id'] for member in active]
+        self.family_member_names = [member['name'] for member in active]
+        self.family_member_roles = [member['alias'] for member in active]
+        self.family_member_data_map = {member['id']: member for member in active}
+        self.family_members = [user for user in self.family_members if user.id in self.family_member_ids]
+        self.member_id_role_name_map = {member['id']: member['alias'] for member in active}
+        self.role_name_member_map = {member['alias']: user for member in active
+                                     for user in self.family_members if user.id == member['id']}
+        channel_id = family['chat_channel_id']
+        self.agent_channel_id_map = {self.household_guild_id: int(channel_id)} if channel_id else {}
+
+    async def commit_family_change(self, operation, *args):
+        async with self.management_lock:
+            family = await asyncio.to_thread(operation, *args)
+            # No permission cache is changed before the durable transaction commits.
+            self.refresh_family_settings()
+            return family
+
+    async def notify_member(self, user, message):
+        try:
+            await user.send(message, allowed_mentions=discord.AllowedMentions.none())
+            return True
+        except Exception as error:
+            Logger.info(f'Member notification unavailable ({type(error).__name__}); saved membership remains effective')
+            return False
     
     async def load_in_all_agent_channel_from_spread(self):
         # -- Target Channel IDs --
@@ -191,7 +240,7 @@ class FamilyManager():
         if IS_CLOUD: # 'Cause someone complained
             for member in self.family_members:
                 member_role = self.family_member_data_map[member.id]["role"]
-                await member.send(f"Hi {member.mention}, member **{member_role}** of the family!")
+                await self.notify_member(member, f"Hi {member.mention}, member **{member_role}** of the family!")
 
     async def report_to_owner(self, issue_text: str):
         if self.bot:
@@ -199,27 +248,11 @@ class FamilyManager():
 
     # --- Member Helpers ---
     def get_role_display_name_map(self) -> dict[str, dict[str, str]]:
-        """Get the mapping of family role and member display name"""
-        self.member_id_role_name_map: dict[int, str] = {}
-        for id, member_dat in self.family_member_data_map.items():
-            role = member_dat["role"]
-            self.member_id_role_name_map[id] = role
-        
-        role_display_name_map: dict[str, dict[str, str]] = {}
-        
-        # Update member display name
-        for id, role in self.member_id_role_name_map.items():
-            member = self.bot.get_user(id)
-            if member:
-                self.role_name_member_map[role] = member
-                self.family_member_data_map[id]["display_name"] = member.display_name
-        
-        for role, member in self.role_name_member_map.items():
-            family_member_dat = {}
-            family_member_dat["name"] = member.display_name
-            family_member_dat["mention"] = member.mention
-            role_display_name_map[role] = family_member_dat
-        return role_display_name_map
+        # Household aliases are independent of Discord nicknames and role objects.
+        return {
+            member['alias']: {'name': member['alias'], 'mention': f"<@{member['id']}>"}
+            for member in self.family_member_datas
+        }
 
     def check_role_exists(self, role: str) -> bool:
         """Check if a role name exists"""
@@ -234,65 +267,43 @@ class FamilyManager():
     
     def check_member(self, user: User | Member) -> bool:
         """Check if a user is a family member"""
-        return user.id in self.family_member_ids
+        family = self.life_store.family_snapshot()
+        if family is None:
+            return user.id in self.family_member_ids
+        return family['members'].get(str(user.id), {}).get('active', False)
 
     async def send_to_members(self, msg_text: str):
         """Send to all the family members"""
         for member in self.family_members:
-            await member.send(msg_text)
+            await self.notify_member(member, msg_text)
 
     async def add_member(self, interaction: Interaction, user: User | Member, role: str, inviter: User | Member) -> MemberData | None:
-        """Add member API"""
-        if user.id in self.family_member_ids:
-            return None
-
-        # Inviter
-        inviter_dat = self.get_member_data_by_id(inviter)
-        if inviter_dat:
-            inviter_role = inviter_dat["role"]
-            inviter_text = f"{inviter.mention} AKA **{inviter_role}**"
-        else:
-            inviter_text = f"{inviter.mention}"
-        
-        # Prepare member data
-        member_dat: MemberData = {}
-        member_dat["id"] = user.id
-        member_dat["name"] = user.name
-        member_dat["role"] = role
-        member_dat["display_name"] = user.display_name
-        member_dat["joined_time"] = str(interaction.created_at)
-
-        await self.send_to_members(
-            f"User **{user.display_name}({user.name})** has joined to family as the role **{role}**, by the invitation of {inviter_text}! Welcome!"
+        """Compatibility API: commit first, refresh access, then attempt notification."""
+        from src.family_access import require_manager
+        await require_manager(self.bot, self, interaction)
+        if user.bot:
+            raise LifeError('家庭成員必須是真實使用者。')
+        if not isinstance(user, Member):
+            try:
+                user = interaction.guild.get_member(user.id) or await interaction.guild.fetch_member(user.id)
+            except discord.NotFound:
+                raise LifeError('請選擇家庭伺服器內的成員。')
+        if user.guild.id != interaction.guild_id:
+            raise LifeError('請選擇家庭伺服器內的成員。')
+        record = {
+            'id': str(user.id), 'name': user.name, 'alias': role,
+            'display_name': user.display_name,
+        }
+        await self.commit_family_change(
+            self.life_store.add_family_member, interaction.guild_id,
+            interaction.user.id, record,
         )
-        self.family_member_datas.append(member_dat)
-        self.family_member_data_map[user.id] = member_dat
-        self.family_member_ids.append(user.id)
-        self.family_member_names.append(user.name)
-        self.family_member_roles.append(role)
-        self.family_members.append(user)
-        self.role_name_member_map[role] = user
-        await user.send(f"Welcome to the family, {user.mention}! You have joined as the role **{role}** by the invitation of {inviter_text}!")
-
-        log_msg = f"User {user.display_name}({user.name}) has joined the family as the role {role}"
-        Logger.info(log_msg)
-        await self.report_to_owner(log_msg)
-
-        # Save to spreadsheet
-        member_dat_to_save = member_dat.copy()
-        member_dat_to_save["id"] = str(member_dat_to_save["id"])
-        member_row = [val for key, val in member_dat_to_save.items()]
-        sheet = await self.get_member_work_sheet()
-        if not sheet:
-            warn_msg = f"Error getting member worksheet, cannot save member: {member_dat}"
-            Logger.warning(warn_msg)
-            await self.report_to_owner(warn_msg)
-            return member_dat
-        Logger.info(f"Got member worksheet, saving member {user.display_name}({user.name})...")
-        await self.spread_manager.sheet_append_row(sheet, member_row)
-        Logger.info("Saved!")
-
-        return member_dat
+        if all(existing.id != user.id for existing in self.family_members):
+            self.family_members.append(user)
+        saved = self.get_member_data_by_id(user.id)
+        self.role_name_member_map[saved['alias']] = user
+        await self.notify_member(user, '你已加入 LifeTogether，可在家庭伺服器使用 /family guide。')
+        return saved
 
     def get_member_data_by_id(self, id: int) -> MemberData | None:
         """
@@ -420,19 +431,13 @@ class FamilyManager():
         return self.life_store.delete_stock(item_name,user_name)
 
     async def set_agent_target_channel(self, guild_id: str, channel_id: str):
-        guild_id, channel_id = int(guild_id), int(channel_id)
-        if not self.agent_channel_id_map.get(guild_id):
-            sheet = await self.get_channel_work_sheet()
-            row = [str(guild_id), str(channel_id)]
-            await self.spread_manager.sheet_append_row(sheet, row)
-            self.agent_channel_id_map[guild_id] = channel_id
-            Logger.info(f"Agent channel in guild {guild_id} has been set to {channel_id}")
-        else:
-            pass
-    
+        await self.commit_family_change(
+            self.life_store.change_family_channel, guild_id, 'system', channel_id,
+        )
+
     def message_in_agent_channel(self, message: discord.Message) -> bool:
         guild = message.guild
-        if not guild:
+        if not guild or not self.in_household(guild.id):
             return False
         
         guild_id = guild.id
@@ -447,7 +452,7 @@ class FamilyManager():
     
     def interact_in_agent_channel(self, interaction: discord.Interaction) -> bool:
         guild = interaction.guild
-        if not guild:
+        if not guild or not self.in_household(guild.id):
             return False
         
         guild_id = guild.id

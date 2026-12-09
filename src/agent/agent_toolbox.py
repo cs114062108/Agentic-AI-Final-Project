@@ -11,6 +11,7 @@ from src.utils.definition import ToolType
 from src.utils.tool_utils import generate_schema
 
 from src.extension import ExtensionEngine, ToolCog, Tool
+from src.life_store import LifeError, tool_actor_context
 
 from openai.types.chat import ChatCompletionToolUnionParam
 
@@ -37,14 +38,18 @@ class Toolbox(ExtensionEngine[ToolType]):
         
         Logger.info(f"Loading {len(self.initial_extensions)} tool files")
         count = 0
+        failures = []
         for extension in self.initial_extensions:
             try:
                 Logger.info(f"Loading tool extention: {extension}")
                 self.load_extension(extension)
                 count += 1
             except Exception as err:
+                failures.append(extension)
                 Logger.warning(f"Error loading '{extension}' tool: {err}")
         Logger.info(f"Loaded {count}/{len(self.initial_extensions)} tool files")
+        if failures:
+            raise RuntimeError('工具模組未完整載入，取消啟動：' + ', '.join(failures))
         Logger.info(f"Found {len(self.tools)} tools: {list(self.tools_dict.keys())}")
 
     def _resolve_prefills(self, tool: Tool[ToolType], prefills: dict[str, object]) -> dict[str, object]:
@@ -163,7 +168,15 @@ class Toolbox(ExtensionEngine[ToolType]):
                     except Exception as snap_err:
                         Logger.warning(f"[Toolbox Snapshot] Failed taking snapshot for '{name}': {snap_err}")
 
-                result = tool(**fills, **args) if fills else tool(**args)
+                from src.core.services import family_manager
+                actor = prefills.get('user_id')
+                family = family_manager.life_store.family_snapshot()
+                if family is not None and not family['members'].get(str(actor), {}).get('active', False):
+                    raise LifeError('僅有效的家庭成員可以使用工具。')
+                # The SQLite transaction checks this actor again, covering removal
+                # while an LLM request or tool operation was waiting in flight.
+                with tool_actor_context(actor):
+                    result = tool(**fills, **args) if fills else tool(**args)
                 Logger.info(f"[Tool] Tool '{name}' execution completed")
                 succeeded = True
                 return (succeeded, result)

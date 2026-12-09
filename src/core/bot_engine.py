@@ -7,6 +7,8 @@ import os
 import sys
 import traceback
 from typing import override
+from src.family_access import HouseholdCommandTree
+from src.command_sync import CommandSynchronizer
 import asyncio
 
 """
@@ -35,7 +37,9 @@ class BotEngine(commands.Bot):
     synced: bool = False
     
     def __init__(self, intents: discord.Intents, guilds: list[discord.Object] | None = None, guild: discord.Object | None = None):
-        super().__init__(command_prefix='!', intents=intents)
+        super().__init__(command_prefix='!', intents=intents, tree_cls=HouseholdCommandTree)
+        self.command_sync = CommandSynchronizer(self.tree)
+        self._sync_retry_task = None
         
         # My guilds
         self.guild = guild
@@ -89,14 +93,20 @@ class BotEngine(commands.Bot):
         # Load cogs
         Logger.info(f"Loading {len(self.initial_extensions)} cog files")
         count = 0
+        failures = []
         for extension in self.initial_extensions:
             try:
                 Logger.info(f"Loading extention: {extension}")
                 await self.load_extension(extension)
                 count += 1
             except Exception as e:
+                failures.append(extension)
                 Logger.warning(f"Error loading '{extension}' cog: {e}")
         Logger.info(f"Loaded {count}/{len(self.initial_extensions)} cog files")
+        if failures:
+            raise RuntimeError('功能模組載入失敗，取消指令同步：' + ', '.join(failures))
+        self.command_sync.ready = True
+        await self.sync_app_commands()
     
     async def on_ready(self):
         """After the bot has connected to Discord"""
@@ -105,7 +115,9 @@ class BotEngine(commands.Bot):
         await self.change_presence(status=discord.Status.do_not_disturb, activity=ready)
         
         # Load slash commands
-        #await self.sync_app_commands()
+        if not self.command_sync.synced:
+            if self._sync_retry_task is None or self._sync_retry_task.done():
+                self._sync_retry_task = asyncio.create_task(self._retry_command_sync())
         
         # Ready Presence
         Logger.info(f"Current log in user: {self.user.name} (ID: {self.user.id})")
@@ -138,86 +150,39 @@ class BotEngine(commands.Bot):
         if ctx: await ctx.send(f"Cleared all app commands from {len(self.my_guilds)} guilds")
         Logger.info(f"Cleared all app commands from {len(self.my_guilds)} guilds")
     
-    async def sync_app_commands(self, ctx: commands.Context | None = None):
-        if self.syncing:
-            Logger.info("Already syncing!")
-            if ctx: await ctx.send("Already syncing!")
-            return
-        
-        if self.synced:
-            Logger.info("Has already synced!")
-            if ctx: await ctx.send("Has already synced!")
-            return
-        
-        # Load slash commands
+    async def sync_app_commands(self, ctx: commands.Context | None = None, *, force=False):
         try:
-            # Preparing Presence
-            ready = discord.Activity(type=discord.ActivityType.listening, name="Syncing app commands...")
-            await self.change_presence(status=discord.Status.do_not_disturb, activity=ready)
-            
-            Logger.info("Try syncing... might take a while")
-            if ctx: await ctx.send("Try syncing... might take a while")
-            
-            self.syncing = True
-            
-            test_global_on_local = True
-            on_cloud = IS_CLOUD or test_global_on_local
-            
-            # sync
-            if not on_cloud:
-                Logger.info("Not on cloud, copy to guilds")
-                local_count = 0
-                for guild in self.my_guilds:
-                    try:
-                        Logger.info(f"Loading nonglobal slash commands to guild {guild.id}")
-                        local_slash = await self.tree.sync(guild=guild)
-                        Logger.info(f"Loaded {len(local_slash)} nonglobal slash commands to guild {guild.id}")
-                        if local_count == 0:
-                            local_count = len(local_slash)
-                    except Exception as error:
-                        Logger.warning(f"Error syncing slash commands to guild: {error}")
-            else:
-                if ctx: await ctx.send("Syncing to global...")
-                Logger.info("On cloud, sync global slash commands")
-                global_slash = await self.tree.sync()
-                global_slash_cnt = len(global_slash)
-                print("--------------------------------------------------------------------------")
-                Logger.info(f"Synced all {global_slash_cnt} global slash commands")
-                print("--------------------------------------------------------------------------")
-            
-            # list owner test
-            print("Owner ids:")
-            if self.owner_ids:
-                for owner_id in self.owner_id:
-                    print(owner_id)
-            
-            # copy global
-            if not on_cloud:
-                print("-----------------------------------------------")
-                Logger.info("Not on cloud, copy global slash commands to guild")
-                Logger.info(f"Copying all global slash commands to guild {self.guild.id}")
-                self.tree.copy_global_to(guild=self.guild)
-                global_slash = await self.tree.sync(guild=self.guild)
-                global_shash_cnt = max(len(global_slash)-local_count, 0)
-                print("-----------------------------------------------")
-                Logger.info(f"Copied all {global_shash_cnt} global slash commands to guild {self.guild.id}")
-                print("-----------------------------------------------")
-            
-            self.syncing = False
-            self.synced = True
-            
-            if ctx: await ctx.send("Yay, synced!")
-            
-            # Call resource_manager
-            Logger.info("App commands synced, call resource manager to fetch app commands")
-            await resource_manager.fetch_app_commands()
-        except Exception as e:
-            Logger.warning(f"Error syncing slash commands: {e}")
-        finally:
-            # Ready Presence
-            Logger.info(f"Current log in user: {self.user.name} (ID: {self.user.id})")
-            game = discord.Game("Visual Studio Code CodeBlocks DevC++ IDLE Integration")
-            await self.change_presence(status=discord.Status.online, activity=game)
+            commands_synced = await self.command_sync.sync(force=force)
+            self.synced = self.command_sync.synced
+            if commands_synced is not None:
+                resource_manager._synced_commands = commands_synced
+                help_cog = self.get_cog('Help')
+                if help_cog:
+                    help_cog.all_commands = []
+                    help_cog.categories = {}
+                Logger.info(f'Synced all {len(commands_synced)} global slash commands')
+            if ctx:
+                await ctx.send('指令同步成功。' if self.synced else '功能模組尚未完整載入。')
+            return self.synced
+        except Exception as error:
+            self.synced = False
+            Logger.warning(f'指令同步失敗，將自動重試：{type(error).__name__}: {error}')
+            if ctx:
+                await ctx.send('指令同步失敗，系統會重試。也可使用 /family status retry_sync:True。')
+            return False
+
+    async def _retry_command_sync(self):
+        delay = 30
+        while not self.is_closed() and not self.command_sync.synced:
+            await asyncio.sleep(delay)
+            await self.sync_app_commands(force=True)
+            delay = min(delay * 2, 300)
+
+    async def close(self):
+        if self._sync_retry_task and not self._sync_retry_task.done():
+            self._sync_retry_task.cancel()
+            await asyncio.gather(self._sync_retry_task, return_exceptions=True)
+        await super().close()
 
     async def send_to_owner(self, msg_text: str) -> discord.Message | None:
         message = None
@@ -253,6 +218,8 @@ class BotEngine(commands.Bot):
     async def on_message(self, message: discord.Message):
         """Triggers when a new message arrives."""
         in_guild = True
+        if message.guild and not family_manager.in_household(message.guild.id):
+            return
         
         # Exclude the bot's own messages to avoid infinite loops.
         if message.author == self.user:
@@ -378,7 +345,7 @@ class BotEngine(commands.Bot):
                     await asyncio.sleep(wait_time)
                     retry_count += 1
                 else:
-                    Logger.warning("Some other http exception")
+                    raise
 
 
 if __name__ == "__main__":
