@@ -35,7 +35,7 @@ bot = BotEngine(intents=intents, guilds=GUILDS, guild=GUILD)
 # --- Prefix commands ---
 @bot.command()
 @is_owner()
-async def clear(ctx: commands.Context, bot_name: str):
+async def clear(ctx: commands.Context):
     """Clear app commands from guilds (Developer only, run only once)"""
     # Check Developer
     condition = await bot.is_owner(ctx.author)
@@ -43,27 +43,17 @@ async def clear(ctx: commands.Context, bot_name: str):
         await ctx.message.reply("You have to be my developer to tell bot to remove app command!")
         return
     
-    # Check bot name
-    if bot_name != bot.user.name.split()[0]:
-        await ctx.message.reply(f"Ohh, I am not {bot_name}!")
-        return
-    
     # Remove
     await bot.clear_app_commands(ctx)
 
 @bot.command()
 @is_owner()
-async def sync(ctx: commands.Context, bot_name: str):
+async def sync(ctx: commands.Context):
     """Sync app commands (Developer only)"""
     # Check Developer
     condition = await bot.is_owner(ctx.author)
     if not condition:
         await ctx.message.reply("You have to be my developer to tell bot to sync app command!")
-        return
-    
-    # Check bot name
-    if bot_name != bot.user.name.split()[0]:
-        await ctx.message.reply(f"Ohh, I am not {bot_name}!")
         return
     
     # Sync
@@ -77,17 +67,12 @@ async def cmd(ctx: commands.Context):
 
 @bot.command()
 @is_owner()
-async def unload(ctx: commands.Context, extension: str, bot_name: str):
+async def unload(ctx: commands.Context, extension: str):
     """Unload cog file (Developer only)"""
     # Check Developer
     condition = await bot.is_owner(ctx.author)
     if not condition:
         await ctx.message.reply("You have to be my developer to unload cog files!")
-        return
-    
-    # Check bot name
-    if bot_name != bot.user.name.split()[0]:
-        await ctx.message.reply(f"Ohh, I am not {bot_name}!")
         return
     
     await bot.unload_extension(f"src.cogs.{extension}")
@@ -108,17 +93,12 @@ async def unload_error(ctx: commands.Context, error: commands.CommandError):
 
 @bot.command()
 @is_owner()
-async def load(ctx: commands.Context, extension: str, bot_name: str):
+async def load(ctx: commands.Context, extension: str):
     """load cog file (Developer only)"""
     # Check Developer
     condition = await bot.is_owner(ctx.author)
     if not condition:
         await ctx.message.reply("You have to be my developer to load cog files!")
-        return
-    
-    # Check bot name
-    if bot_name != bot.user.name.split()[0]:
-        await ctx.message.reply(f"Ohh, I am not {bot_name}!")
         return
     
     await bot.load_extension(f"src.cogs.{extension}")
@@ -134,17 +114,12 @@ async def load_error(ctx: commands.Context, error: commands.CommandError):
         await check_load_error(ctx, error)
 
 @bot.command()
-async def reload(ctx: commands.Context, extension: str, bot_name: str):
+async def reload(ctx: commands.Context, extension: str):
     """Reload refresh cog file (Developer only)"""
     # Check Developer
     condition = await bot.is_owner(ctx.author)
     if not condition:
         await ctx.message.reply("You have to be my developer to reload cog files!")
-        return
-    
-    # Check bot name
-    if bot_name != bot.user.name.split()[0]:
-        await ctx.message.reply(f"Ohh, I am not {bot_name}!")
         return
     
     await bot.reload_extension(f"src.cogs.{extension}")
