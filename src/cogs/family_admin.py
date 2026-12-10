@@ -8,7 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from src.core.services import family_manager
+from src.core.services import family_manager, resource_manager
 from src.family_access import check_channel, require_manager
 from src.life_store import LifeError
 from src.utils import Logger
@@ -147,7 +147,9 @@ class FamilyAdminCog(commands.GroupCog, group_name='family', group_description='
             await self.channel(current, channel)
             await self.commit(self.store.setup_family, current.guild_id, current.user.id,
                               record, channel.id, snapshot['revision'])
-            return '設定完成，現在可以使用 /family add 新增成員，並用 /life_dashboard 查看總覽。'
+            family_add = resource_manager.get_app_command_mention_by_name("family add")
+            life_dashboard = resource_manager.get_app_command_mention_by_name("life_dashboard")
+            return f'設定完成，現在可以使用 {family_add} 新增成員，並用 {life_dashboard} 查看總覽。'
         if snapshot['chat_channel_id'] and snapshot['chat_channel_id'] != str(channel.id):
             await self.ask(interaction, f'確認把聊天頻道改為 #{channel.name}，並登記操作者？', apply)
         else:
@@ -245,20 +247,21 @@ class FamilyAdminCog(commands.GroupCog, group_name='family', group_description='
     async def guide(self, interaction: discord.Interaction):
         if not self.manager.in_household(interaction.guild_id):
             raise LifeError('請在家庭伺服器使用此指令。')
+        life_command_mention = resource_manager.get_app_command_mention_by_name("life")
         guide = (
-            '輸入 /life，或按共用生活面板，就能使用按鈕和表單。\n'
-            '管理者：家庭設定 → 新增成員，直接選取 Discord 帳號並填稱呼。\n'
-            '家庭設定也能修改聊天頻道、提醒與安靜時段，或建立共用面板。\n\n'
-            '新增家事／採買：填名稱與數量，期限可留空或填「明天 18:00」。\n'
-            '批次採買：貼上「雞蛋2盒、牛奶1瓶」，確認清單後一起建立。\n'
-            '任務卡按「我來處理」後才能完成；採買完成才會入庫，而且只入庫一次。\n'
-            '我的分帳：選取成員，預覽分攤金額再確認。結清只是記錄付款人收到款項，不會轉帳。\n'
-            '庫存與食材：補貨、消耗、設定最低庫存與保存期限。\n'
-            '常用範本／週期家事：重複使用常見工作，或每天／每週自動建立待認領家事。\n\n'
-            '@助理描述需求，AI 會先整理成草稿；開啟私人確認卡後再套用。\n'
-            '分帳與表單是私人畫面；共同任務會顯示在設定的聊天頻道。\n'
-            '按鈕若過期，重新輸入 /life；待確認草稿會保留十分鐘。\n'
-            '管理者可從家庭設定查看狀態與操作紀錄。'
+            f'輸入 {life_command_mention}，或按共用生活面板，就能使用按鈕和表單。\n'
+            f'管理者：家庭設定 → 新增成員，直接選取 Discord 帳號並填稱呼。\n'
+            f'家庭設定也能修改聊天頻道、提醒與安靜時段，或建立共用面板。\n\n'
+            f'新增家事／採買：填名稱與數量，期限可留空或填「明天 18:00」。\n'
+            f'批次採買：貼上「雞蛋2盒、牛奶1瓶」，確認清單後一起建立。\n'
+            f'任務卡按「我來處理」後才能完成；採買完成才會入庫，而且只入庫一次。\n'
+            f'我的分帳：選取成員，預覽分攤金額再確認。結清只是記錄付款人收到款項，不會轉帳。\n'
+            f'庫存與食材：補貨、消耗、設定最低庫存與保存期限。\n'
+            f'常用範本／週期家事：重複使用常見工作，或每天／每週自動建立待認領家事。\n\n'
+            f'@助理描述需求，AI 會先整理成草稿；開啟私人確認卡後再套用。\n'
+            f'分帳與表單是私人畫面；共同任務會顯示在設定的聊天頻道。\n'
+            f'按鈕若過期，重新輸入 {life_command_mention}；待確認草稿會保留十分鐘。\n'
+            f'管理者可從家庭設定查看狀態與操作紀錄。'
         )
         await send_private(interaction, embed=discord.Embed(title='LifeTogether 使用指南', description=guide))
 

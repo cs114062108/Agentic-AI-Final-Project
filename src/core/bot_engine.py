@@ -121,7 +121,8 @@ class BotEngine(commands.Bot):
         
         # Ready Presence
         Logger.info(f"Current log in user: {self.user.name} (ID: {self.user.id})")
-        game = discord.Game("LifeTogether｜/life 開啟生活面板")
+        life_command_mention = resource_manager.get_app_command_mention_by_name()
+        game = discord.Game(f"LifeTogether｜{life_command_mention} 開啟生活面板")
         music = discord.Activity(type=discord.ActivityType.listening, name="Huntrix Golden Takedown")
         game_stream = discord.Streaming(name="Google Gemini Nano Banana", url="https://gemini.google.com/app")
         await self.change_presence(status=discord.Status.online, activity=game)

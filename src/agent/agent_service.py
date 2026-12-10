@@ -15,7 +15,7 @@ from src.utils import Logger, RESULTS_DIR, load_instructions
 from src.chats import ChatSession
 from src.agent.agent_toolbox import Toolbox
 
-from src.core.services import history_manager
+from src.core.services import history_manager, resource_manager
 
 class AIService:
     __client: OpenAI | None
@@ -166,7 +166,8 @@ class AIService:
             
             return respond
         else:
-            return "AI 暫時無法回覆。你仍可使用 /life 的按鈕與表單；若剛才已產生草稿，可從「待確認草稿」查看。"
+            life_command_mention = resource_manager.get_app_command_mention_by_name("life")
+            return f"AI 暫時無法回覆。你仍可使用 {life_command_mention} 的按鈕與表單；若剛才已產生草稿，可從「待確認草稿」查看。"
     
     async def chat_engage(self, user_id: str, prompt: str, user_name: str | None = None) -> str:
         chat_session = self.get_chat_session(user_id, user_name)
@@ -180,7 +181,8 @@ class AIService:
             
             return respond
         else:
-            return "AI 暫時無法回覆。你仍可使用 /life 的按鈕與表單；若剛才已產生草稿，可從「待確認草稿」查看。"
+            life_command_mention = resource_manager.get_app_command_mention_by_name("life")
+            return f"AI 暫時無法回覆。你仍可使用 {life_command_mention} 的按鈕與表單；若剛才已產生草稿，可從「待確認草稿」查看。"
     
     def reset_user(self, user_id: str):
         self.clear_chat_histories(user_id)

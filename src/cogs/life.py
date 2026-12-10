@@ -4,7 +4,7 @@ import asyncio, os, json
 import discord
 from discord import app_commands
 from discord.ext import commands,tasks
-from src.core.services import family_manager
+from src.core.services import family_manager, resource_manager
 from src.life_store import LifeError, parse_time, now, tool_actor_context
 from src.utils import Logger
 from src import life_present as show
@@ -56,7 +56,8 @@ class LifeCog(commands.Cog):
                     view = ListView(self.bot, i.user.id, mode)
                     await i.followup.send(embed=view.card(), view=view, ephemeral=True)
                 else:
-                    await reply(i, '已儲存。可使用 /life 開啟生活面板查看最新資料。')
+                    life_command_mention = resource_manager.get_app_command_mention_by_name("life")
+                    await reply(i, f'已儲存。可使用 {life_command_mention} 開啟生活面板查看最新資料。')
         except (LifeError,ValueError) as e:await reply(i,str(e))
     
     @app_commands.command(name='life_task',description='建立或查看共同生活任務')
@@ -122,7 +123,8 @@ class LifeCog(commands.Cog):
     async def members(self,i:discord.Interaction):
         if not await self.allowed(i):return
         card=show.embed('家庭成員','\n'.join(show.name(store,x['id']) for x in store.active_members()) or '尚未登記成員')
-        card.set_footer(text='新增或修改成員請從 /life → 家庭設定操作')
+        life_command_mention = resource_manager.get_app_command_mention_by_name("life")
+        card.set_footer(text=f'新增或修改成員請從 {life_command_mention} → 家庭設定操作')
         await i.followup.send(embed=card,ephemeral=True)
     
     @app_commands.command(name='life_expenses',description='查看本人相關的共同支出紀錄')

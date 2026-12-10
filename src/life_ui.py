@@ -852,7 +852,8 @@ class FamilyForm(BaseForm):
                         message = await ensure_panel(self.bot)
                         await send(i, '已準備好生活面板：' + message.jump_url)
                     except discord.HTTPException:
-                        await send(i, '設定已保存。可執行 /life 開啟私人面板，或稍後重試建立共用面板。')
+                        life_command_mention = r_manager().get_app_command_mention_by_name("life")
+                        await send(i, f'設定已保存。可執行 {life_command_mention} 開啟私人面板，或稍後重試建立共用面板。')
             elif self.kind == 'add':
                 if not self.people.values:
                     raise LifeError('請選擇要加入的成員。')
