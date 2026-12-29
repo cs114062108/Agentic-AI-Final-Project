@@ -170,10 +170,11 @@ class Toolbox(ExtensionEngine[ToolType]):
 
                 from src.core.services import family_manager
                 actor = prefills.get('user_id')
+                allow_household = bool(prefills.get('allow_household', True))
                 family = family_manager.life_store.family_snapshot()
-                if family is not None and not family['members'].get(str(actor), {}).get('active', False):
+                if allow_household and family is not None and not family['members'].get(str(actor), {}).get('active', False):
                     raise LifeError('僅有效的家庭成員可以使用工具。')
-                if prefills.get('confirm_writes'):
+                if allow_household and prefills.get('confirm_writes'):
                     from src.agent.action_drafts import prepare
                     draft_result = prepare(family_manager.life_store, actor, name, args, prefills)
                     if draft_result is not None:

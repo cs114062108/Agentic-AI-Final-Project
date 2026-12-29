@@ -80,8 +80,6 @@ class AICog(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         """Use gemini API directly in chat in some condition"""
-        if message.guild and not family_manager.in_household(message.guild.id):
-            return
         # Not the bot itself
         if message.author == self.bot.user:
             return
@@ -91,24 +89,27 @@ class AICog(commands.Cog):
             return
 
         # Check if bot mentioned
-        bot_mentioned = False
-        if not message.author.bot:
-            if self.bot.user.mentioned_in(message):
-                bot_mentioned = True
+        bot_mentioned = self.bot.user.mentioned_in(message)
+        not_prefix = not message.content.startswith('!')
+
+        # Non-household guild: allow anyone in any channel to chat by @mentioning, without life/grocery tools
+        if message.guild and not family_manager.in_household(message.guild.id):
+            if bot_mentioned and not_prefix:
+                await self.call_chat(message, allow_household=False)
+            return
         
         # Call chat with AI
         in_dm = not message.guild
         in_agent_channel = family_manager.message_in_agent_channel(message)
         is_member = family_manager.check_member(message.author) or await self.bot.is_owner(message.author)
-        not_prefix = not message.content.startswith('!')
         condition = (in_dm or in_agent_channel) and not_prefix
         if condition:
             if in_dm:
                 if is_member: 
-                    await self.call_chat(message)
+                    await self.call_chat(message, allow_household=True)
             elif in_agent_channel and bot_mentioned:
                 if is_member:
-                    await self.call_chat(message)
+                    await self.call_chat(message, allow_household=True)
                 else:
                     await message.reply(f"你尚未登記為家庭成員，請管理者從 {life_command_mention()} → 家庭設定新增你。")
             return
@@ -118,7 +119,7 @@ class AICog(commands.Cog):
             await message.reply(f'請到設定的聊天頻道 @我，或輸入 {life_command_mention()} 開啟生活面板。')
     
     # -- Helpers --
-    async def call_chat(self, message: discord.Message):
+    async def call_chat(self, message: discord.Message, allow_household: bool = True):
         # Message should not be empty
         if not message.content:
             return
@@ -134,7 +135,7 @@ class AICog(commands.Cog):
             prompt = prompt[mention_len+1:]
         elif prompt.startswith(bot_mention):
             prompt = prompt[mention_len:]
-        if not (family_manager.check_member(user) or await self.bot.is_owner(user)):
+        if allow_household and not (family_manager.check_member(user) or await self.bot.is_owner(user)):
             return
         if prompt == "":
             return
@@ -143,13 +144,18 @@ class AICog(commands.Cog):
             import asyncio
             lock = self._life_chat_locks.setdefault(user.id, asyncio.Lock())
             async with lock:
-                if not family_manager.check_member(user):
+                if allow_household and not family_manager.check_member(user):
                     return
-                member = family_manager.get_member_data_by_id(user.id) or {}
+                member = (family_manager.get_member_data_by_id(user.id) or {}) if allow_household else {}
                 alias = member.get('alias') or member.get('role') or user.display_name
-                response_text = await AgentService.chat_engage(user_id=str(user.id), prompt=prompt, user_name=alias)
-                draft_ids = AgentService.take_pending_drafts(str(user.id))
-            if not family_manager.check_member(user):
+                response_text = await AgentService.chat_engage(
+                    user_id=str(user.id),
+                    prompt=prompt,
+                    user_name=alias,
+                    allow_household=allow_household,
+                )
+                draft_ids = AgentService.take_pending_drafts(str(user.id)) if allow_household else []
+            if allow_household and not family_manager.check_member(user):
                 return
             response_text += f"\n\n-# Powered by `{AgentService.model_name}`"
             clamped_response_text = response_text[:1900]
@@ -158,7 +164,7 @@ class AICog(commands.Cog):
             await message.reply(clamped_response_text, allowed_mentions=discord.AllowedMentions.none())
             
             # Model answers can include earlier financial context, so always open them privately.
-            if (message.guild is not None and is_reply) or draft_ids:
+            if allow_household and ((message.guild is not None and is_reply) or draft_ids):
                 from src.life_ui import AIResultView
                 if message.guild is None:
                     await message.reply(f'已整理好內容。請到家庭伺服器使用 {life_command_mention()} 查看待確認草稿，並在那裡確認操作。', allowed_mentions=discord.AllowedMentions.none())

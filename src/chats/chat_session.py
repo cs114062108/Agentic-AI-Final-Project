@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from src.agent.agent_toolbox import Toolbox, UndoRecord
 
 StateProvider: TypeAlias = Callable[[str], str | None]
+# Filter callback: (user_id, all_tool_schemas) -> filtered_tool_schemas
+ToolFilter: TypeAlias = Callable[[str | None, list[ChatCompletionToolUnionParam]], list[ChatCompletionToolUnionParam]]
 
 class ChatSession:
     __service: AIService | None
@@ -37,6 +39,9 @@ class ChatSession:
     
     __tool_schemas: list[ChatCompletionToolUnionParam]
     __state_provider: StateProvider | None
+    __tool_filter: ToolFilter | None
+    
+    __allow_household: bool
     
     __user_id: str | None = None
     __user_name: str | None = None
@@ -49,6 +54,7 @@ class ChatSession:
         histories: list[ChatCompletionMessageParam] | None = None,
         tool_schemas: list[ChatCompletionToolUnionParam] | None = None,
         state_provider: StateProvider | None = None,
+        tool_filter: ToolFilter | None = None,
         confirm_writes: bool = False
     ):
         # Service & Toolbox
@@ -64,8 +70,9 @@ class ChatSession:
         self.__user_id = user_id
         self.__user_name = user_name
         
-        # Tool Schemas
+        # Tool Schemas, Filter
         self.__tool_schemas = list(tool_schemas) if tool_schemas is not None else []
+        self.__tool_filter = tool_filter
         
         # Dynamic State Provider
         self.__state_provider = state_provider
@@ -74,6 +81,7 @@ class ChatSession:
         self.__turn_time = None
         self.__current_prompt = ''
         self.__tool_feedback = []
+        self.__allow_household = True
         self.__lock = threading.RLock()
         
         # Histories
@@ -131,18 +139,26 @@ class ChatSession:
     def histories(self) -> list[ChatCompletionMessageParam]:
         return self.__histories.copy()
     
-    # -- Tool Call --
+    # -- Tool Filtering & Prefills --
+    def _get_active_schemas(self) -> list[ChatCompletionToolUnionParam]:
+        """Return dynamically filtered tool schemas for the current turn."""
+        if self.__tool_filter is not None:
+            return self.__tool_filter(self.__user_id, self.__tool_schemas)
+        return self.__tool_schemas
+    
     def _get_prefills(self) -> dict[str, object]:
         prefills: dict[str, object] = {}
         if self.__user_name is not None:
             prefills["user_name"] = self.__user_name
         if self.__user_id is not None:
             prefills["user_id"] = self.__user_id
-        if self.__confirm_writes:
+        prefills["allow_household"] = self.__allow_household
+        if self.__confirm_writes and self.__allow_household:
             prefills.update(confirm_writes=True, draft_sink=self.__pending_drafts,
                             user_prompt=self.__current_prompt, turn_time=self.__turn_time)
         return prefills
-
+    
+    # -- Tool Call --
     def take_pending_drafts(self):
         with self.__lock:
             drafts, self.__pending_drafts = self.__pending_drafts, []
@@ -151,7 +167,8 @@ class ChatSession:
     def handle_tool_calls(
         self, message: ChatCompletionMessage,
         histories: list[ChatCompletionMessageParam],
-        undo_stack: list[UndoRecord] | None = None
+        undo_stack: list[UndoRecord] | None = None,
+        allowed_names: set[str] | None = None
     ) -> bool:
         
         # Prepare prefills
@@ -164,7 +181,11 @@ class ChatSession:
             for call in message.tool_calls:
                 name = call.function.name
                 args_text = call.function.arguments
-                if self.__tool_box:
+                
+                if allowed_names is not None and name not in allowed_names:
+                    result = f"Tool '{name}' is not permitted in the current conversation state."
+                    Logger.warning(f"[TOOLBOX] Blocked disallowed tool call: '{name}'")
+                elif self.__tool_box:
                     succeeded, result = self.__tool_box.process_tool(
                         name, args_text, prefills=prefills, undo_stack=undo_stack
                     )
@@ -172,7 +193,9 @@ class ChatSession:
                     succeeded = False
                     result = "Sorry, the tool proccessor is currently unavailable now. Please report to the user."
                     Logger.warning(f"[TOOLBOX] {result}")
+                
                 histories.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                
                 try:
                     data = json.loads(result)
                 except (TypeError, json.JSONDecodeError):
@@ -201,7 +224,7 @@ class ChatSession:
             messages = histories.copy()
 
         # Dynamically inject domain state from external provider
-        if self.__state_provider and self.__user_id:
+        if self.__allow_household and self.__state_provider and self.__user_id:
             state_prompt = self.__state_provider(self.__user_id)
             if state_prompt:
                 state_message: ChatCompletionMessageParam = {
@@ -246,7 +269,9 @@ class ChatSession:
         messages.insert(insert_at, clock_message)
         return messages
     
-    async def send_chat(self, prompt: str, new_user_name: str | None = None) -> str | None:
+    async def send_chat(
+        self, prompt: str, new_user_name: str | None = None, allow_household: bool = True
+    ) -> str | None:
         """
         Engage chat with the AI in a continuous chat session asynchronously
 
@@ -256,13 +281,17 @@ class ChatSession:
         Returns:
             str | None: The chat response text if success, else None
         """
-        return await self.run_blocking(self.send_chat_sync, prompt, new_user_name)
+        return await self.run_blocking(self.send_chat_sync, prompt, new_user_name, allow_household)
     
-    def send_chat_sync(self, prompt: str, new_user_name: str | None = None) -> str | None:
+    def send_chat_sync(
+        self, prompt: str, new_user_name: str | None = None, allow_household: bool = True
+    ) -> str | None:
         with self.__lock:
-            return self._send_chat_sync(prompt, new_user_name)
+            return self._send_chat_sync(prompt, new_user_name, allow_household)
 
-    def _send_chat_sync(self, prompt: str, new_user_name: str | None = None) -> str | None:
+    def _send_chat_sync(
+        self, prompt: str, new_user_name: str | None = None, allow_household: bool = True
+    ) -> str | None:
         """Engage chat with the AI in a continuous chat session
 
         Args:
@@ -284,6 +313,7 @@ class ChatSession:
         self.__current_prompt = prompt
         self.__pending_drafts = []
         self.__tool_feedback = []
+        self.__allow_household = allow_household
         
         # Per-call undo stack populated lazily as tools are invoked
         undo_stack: list[UndoRecord] = []
@@ -298,6 +328,12 @@ class ChatSession:
             response_contents: list[str] = []
             
             for _ in range(max_tool_rounds + 1):
+                active_schemas = self._get_active_schemas()
+                allowed_names = {
+                    s.get("function", {}).get("name", "")
+                    for s in active_schemas
+                }
+                
                 response = self.__client.chat.completions.create(
                     model=self.__model_name,
                     messages=self._build_messages(histories, turn_time=turn_time),
@@ -329,7 +365,11 @@ class ChatSession:
                 
                 # Handle tool calls
                 if response_message.tool_calls:
-                    self.handle_tool_calls(response_message, histories, undo_stack=undo_stack)
+                    self.handle_tool_calls(
+                        response_message, histories,
+                        undo_stack=undo_stack,
+                        allowed_names=allowed_names,
+                    )
                     continue
             
                 # Add the AI's respones to the histories

@@ -29,6 +29,8 @@ class AIService:
     
     __tool_schemas: list[ChatCompletionToolUnionParam]
     
+    __session_allow_household: dict[str, bool]
+    
     local_save: bool
     local_load: bool
     
@@ -40,9 +42,9 @@ class AIService:
         
         # Instructions & Course Catalog
         instructions = load_instructions()
-        #instructions += "\n\n"
         
         self.__instructions = instructions
+        self.__session_allow_household = {}
         
         # Histories
         self.__session_histories = {}
@@ -105,6 +107,26 @@ class AIService:
         """
     
     # --- Chat Engage API ---
+    def _is_household_tool(self, tool_name: str) -> bool:
+        """Identify tools belonging to life_together or grocery_tools."""
+        name = tool_name.lower()
+        return (
+            name.startswith("life_")
+            or "grocer" in name
+            or name in {"read_all_groceries", "record_groceries", "delete_grocery_item", "clear_grocery_item"}
+        )
+
+    def _filter_tools_for_user(
+        self, user_id: str | None, all_schemas: list[ChatCompletionToolUnionParam]
+    ) -> list[ChatCompletionToolUnionParam]:
+        allow_household = self.__session_allow_household.get(str(user_id), False)
+        if allow_household:
+            return all_schemas
+        return [
+            schema for schema in all_schemas
+            if not self._is_household_tool(schema.get("function", {}).get("name", ""))
+        ]
+    
     def get_chat_session(self, user_id: str, user_name: str | None = None) -> ChatSession:
         if user_id not in self.__chat_sessions:
             # Get previous chat histories from history manager
@@ -123,6 +145,7 @@ class AIService:
                 histories=prev_histories,
                 tool_schemas=self.__tool_schemas,
                 state_provider=self._build_household_state,
+                tool_filter=self._filter_tools_for_user,
                 confirm_writes=True,
             )
             new_chat.pass_service(self, toolbox=self.__toolbox)
@@ -154,9 +177,12 @@ class AIService:
         session = self.__chat_sessions.get(str(user_id))
         return session.take_pending_drafts() if session else []
     
-    def chat_engage_sync(self, user_id: str, prompt: str, user_name: str | None = None) -> str:
+    def chat_engage_sync(
+        self, user_id: str, prompt: str, user_name: str | None = None, allow_household: bool = True
+    ) -> str:
+        self.__session_allow_household[str(user_id)] = allow_household
         chat_session = self.get_chat_session(user_id, user_name)
-        respond = chat_session.send_chat_sync(prompt, user_name)
+        respond = chat_session.send_chat_sync(prompt, user_name, allow_household=allow_household)
         if respond is not None:
             # Pass to history manager
             self.pass_user_chat_histories(user_id)
@@ -169,9 +195,12 @@ class AIService:
             life_command_mention = resource_manager.get_app_command_mention_by_name("life")
             return f"AI 暫時無法回覆。你仍可使用 {life_command_mention} 的按鈕與表單；若剛才已產生草稿，可從「待確認草稿」查看。"
     
-    async def chat_engage(self, user_id: str, prompt: str, user_name: str | None = None) -> str:
+    async def chat_engage(
+        self, user_id: str, prompt: str, user_name: str | None = None, allow_household: bool = True
+    ) -> str:
+        self.__session_allow_household[str(user_id)] = allow_household
         chat_session = self.get_chat_session(user_id, user_name)
-        respond = await chat_session.send_chat(prompt, user_name)
+        respond = await chat_session.send_chat(prompt, user_name, allow_household=allow_household)
         if respond is not None:
             # Pass to history manager
             self.pass_user_chat_histories(user_id)
