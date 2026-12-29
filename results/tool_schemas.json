@@ -3,6 +3,48 @@
     {
       "type": "function",
       "function": {
+        "name": "search_courses",
+        "description": "Search active university courses by keyword (in Chinese/English title or course ID)\nand/or department code (e.g. CS, EE, EECS, GE). Returns a small list of matching courses.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            },
+            "department": {
+              "type": "string"
+            },
+            "limit": {
+              "type": "integer"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_course",
+        "description": "Retrieve full details for a single course by exact course_id, including credits,\ninstructor, language, room/time, capacity, prerequisites, enrollment restrictions,\nGE category/target, specialty/program mappings, required/elective notes, and\ncancellation status.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "course_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "course_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
         "name": "read_all_groceries",
         "description": "Call this tool to read all the groceries recorded.\nIt is recommended to call this tool before you record item using `record_groceries` if neccessary.\nYou can report the unit of an item or the last person who updated an item.\n\nArgs:\n    This tool does not have any required arguments\n\nReturns:\n    out (str):\n    A jsonfied result to tell you all the grocery items recorded.\n    Now you may also get the unit of an item or the last person who updated an item.",
         "parameters": {
@@ -540,6 +582,8 @@
     }
   ],
   "prefills": {
+    "search_courses": null,
+    "get_course": null,
     "read_all_groceries": null,
     "record_groceries": [
       "user_name"
@@ -613,6 +657,8 @@
     "get_current_weather": null
   },
   "has_restorer": {
+    "search_courses": false,
+    "get_course": false,
     "read_all_groceries": false,
     "record_groceries": false,
     "delete_grocery_item": false,
