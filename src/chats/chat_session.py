@@ -312,6 +312,11 @@ class ChatSession:
         Returns:
             str | None: The chat response text if success, else None
         """
+        if allow_household:
+            Logger.info("[LifeTogether] Household enabled")
+        else:
+            Logger.info("[Assistant] Currently in normal server")
+        
         # User name
         name_modified = self.set_user_name(new_user_name)
         if name_modified:
