@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
-from openai.types.chat import ChatCompletionMessage
+from openai.types.chat import ChatCompletionMessage, ChatCompletion
 from openai.types.chat import ChatCompletionToolUnionParam
 from openai.types import ChatModel
 
@@ -223,6 +223,18 @@ class ChatSession:
         else:
             messages = histories.copy()
 
+        # Override system instructions when outside the household server
+        if not self.__allow_household:
+            non_household_instruction = (
+                "你是一個友善的 AI 助理，使用繁體中文簡短回覆。\n"
+                "目前對話位於一般伺服器（非家庭伺服器），你沒有存取任何家庭任務、庫存、食材、備註或分帳工具的權限。\n"
+                "請直接回答使用者的問題；如果使用者要求查詢或操作家庭資料、庫存或分帳，請禮貌告知需在指定的家庭伺服器中使用。"
+            )
+            if messages and messages[0].get("role") == "system":
+                messages[0] = {"role": "system", "content": non_household_instruction}
+            else:
+                messages.insert(0, {"role": "system", "content": non_household_instruction})
+        
         # Dynamically inject domain state from external provider
         if self.__allow_household and self.__state_provider and self.__user_id:
             state_prompt = self.__state_provider(self.__user_id)
@@ -334,15 +346,19 @@ class ChatSession:
                     for s in active_schemas
                 }
                 
-                response = self.__client.chat.completions.create(
-                    model=self.__model_name,
-                    messages=self._build_messages(histories, turn_time=turn_time),
-                    temperature=0.3,
-                    max_tokens=2048,
-                    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-                    stream=False,
-                    tools=self.__tool_schemas, tool_choice="auto"
-                )
+                api_kwargs: dict[str, object] = {
+                    "model": self.__model_name,
+                    "messages": self._build_messages(histories, turn_time=turn_time),
+                    "temperature": 0.3,
+                    "max_tokens": 2048,
+                    "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
+                    "stream": False,
+                }
+                if active_schemas:
+                    api_kwargs["tools"] = active_schemas
+                    api_kwargs["tool_choice"] = "auto"
+                
+                response: ChatCompletion = self.__client.chat.completions.create(**api_kwargs)
                 
                 choice = response.choices[0]
                 response_message = choice.message
